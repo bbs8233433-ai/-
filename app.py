@@ -164,23 +164,26 @@ st.markdown(
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
 
-    /* 下拉選單浮層：避免被手機版容器或側邊欄遮住 */
-    [data-baseweb="popover"],
-    [data-baseweb="popover"] > div,
-    [data-baseweb="menu"] {
-        z-index: 999999 !important;
+    /* 下拉選單浮層：桌機與手機共用 */
+    div[data-baseweb="popover"] {
+        z-index: 2147483000 !important;
+        border-radius: 12px !important;
+        border: 1px solid rgba(160, 160, 160, 0.45) !important;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+        max-width: calc(100vw - 24px) !important;
     }
-    [data-baseweb="popover"] {
-        background: white !important;
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22) !important;
-        border: 1px solid rgba(0, 0, 0, 0.12) !important;
-        border-radius: 10px !important;
-        overflow: visible !important;
-    }
-    [data-baseweb="menu"] {
-        max-height: min(55vh, 420px) !important;
+    div[data-baseweb="popover"] [data-baseweb="menu"],
+    div[data-baseweb="menu"] {
+        max-height: 45vh !important;
         overflow-y: auto !important;
-        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain !important;
+        -webkit-overflow-scrolling: touch !important;
+    }
+    div[data-baseweb="popover"] [role="option"] {
+        min-height: 44px !important;
+        padding-top: 10px !important;
+        padding-bottom: 10px !important;
+        line-height: 1.4 !important;
     }
 
     @media (max-width: 768px) {
@@ -192,13 +195,14 @@ st.markdown(
             min-height: 48px;
             font-size: 1.05rem;
         }
-        [data-baseweb="popover"] {
+        /* 手機選單維持浮層，不擠開下方頁面內容 */
+        div[data-baseweb="popover"] {
+            z-index: 2147483000 !important;
+            width: auto !important;
             max-width: calc(100vw - 24px) !important;
         }
-        [data-baseweb="menu"] [role="option"] {
-            min-height: 44px !important;
-            padding-top: 10px !important;
-            padding-bottom: 10px !important;
+        div[data-baseweb="popover"] [role="option"] {
+            min-height: 48px !important;
             font-size: 1rem !important;
         }
     }
