@@ -1,19 +1,25 @@
-import json
 import os
 import shutil
+import tempfile
 from datetime import datetime
 from io import BytesIO
+
 import pandas as pd
 import streamlit as st
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+# ============================================================
+# 成本估價系統（CSV 資料庫 + Excel 匯出）
+# ============================================================
 
 st.set_page_config(page_title="成本估價系統", layout="wide")
 st.markdown('<div translate="no">', unsafe_allow_html=True)
-st.title("自動化成本估價系統")
 
 DB_FILE = "database.csv"
 COMPANY_FILE = "companies.csv"
 BACKUP_DIR = "backups"
 MAX_BACKUPS = 10
+
 COLUMNS = ["物品編號", "品名", "類別", "單位", "單價", "主要供應商"]
 
 INITIAL_DATA = [
@@ -54,157 +60,239 @@ INITIAL_DATA = [
 ]
 
 
-def load_database():
-    if not os.path.exists(DB_FILE):
-        df_init = pd.DataFrame(INITIAL_DATA, columns=COLUMNS)
-        df_init.to_csv(DB_FILE, index=False, encoding="utf-8-sig")
-    df = pd.read_csv(DB_FILE)
+def safe_read_csv(path, columns=None):
+    """以 UTF-8-SIG 讀取 CSV，並兼容舊檔案。"""
+    if not os.path.exists(path):
+        return pd.DataFrame(columns=columns or [])
+    try:
+        df = pd.read_csv(path, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+    except UnicodeDecodeError:
+        df = pd.read_csv(path, encoding="cp950", dtype=str, keep_default_na=False)
+    if columns:
+        for col in columns:
+            if col not in df.columns:
+                df[col] = ""
+        df = df[columns]
+    return df
+
+
+def atomic_write_csv(df, path):
+    """先寫暫存檔，再取代正式檔，降低寫檔中斷造成資料損壞的風險。"""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix="tmp_", suffix=".csv", dir=folder)
+    os.close(fd)
+    try:
+        df.to_csv(temp_path, index=False, encoding="utf-8-sig")
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def normalize_database(df):
+    df = df.copy()
     for col in COLUMNS:
         if col not in df.columns:
             df[col] = ""
-    df["單價"] = pd.to_numeric(df["單價"], errors="coerce").fillna(0).astype(int)
-    return df[COLUMNS]
+    df = df[COLUMNS]
+    for col in ["物品編號", "品名", "類別", "單位", "主要供應商"]:
+        df[col] = df[col].fillna("").astype(str).str.strip()
+    df["單價"] = pd.to_numeric(df["單價"], errors="coerce").fillna(0).clip(lower=0).round().astype(int)
+    return df.reset_index(drop=True)
+
+
+def load_database():
+    if not os.path.exists(DB_FILE):
+        initial_df = pd.DataFrame(INITIAL_DATA, columns=COLUMNS)
+        atomic_write_csv(initial_df, DB_FILE)
+    return normalize_database(safe_read_csv(DB_FILE, COLUMNS))
 
 
 def backup_database():
     if not os.path.exists(DB_FILE):
-        return
+        return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    backup_path = os.path.join(BACKUP_DIR, f"database_{ts}.csv")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    backup_path = os.path.join(BACKUP_DIR, f"database_{timestamp}.csv")
     shutil.copy2(DB_FILE, backup_path)
 
-    files = sorted(
+    backups = sorted(
         [f for f in os.listdir(BACKUP_DIR) if f.startswith("database_") and f.endswith(".csv")],
         reverse=True,
     )
-    for old_file in files[MAX_BACKUPS:]:
+    for old_file in backups[MAX_BACKUPS:]:
         try:
             os.remove(os.path.join(BACKUP_DIR, old_file))
         except OSError:
             pass
+    return backup_path
 
 
 def save_database(df, create_backup=True):
-    if create_backup:
+    clean_df = normalize_database(df)
+    if create_backup and os.path.exists(DB_FILE):
         backup_database()
-    clean_df = df[COLUMNS].copy()
-    clean_df["單價"] = pd.to_numeric(clean_df["單價"], errors="coerce").fillna(0).astype(int)
-    clean_df.to_csv(DB_FILE, index=False, encoding="utf-8-sig")
+    atomic_write_csv(clean_df, DB_FILE)
 
 
 def load_companies():
-    if not os.path.exists(COMPANY_FILE):
-        pd.DataFrame(columns=["公司名稱"]).to_csv(COMPANY_FILE, index=False, encoding="utf-8-sig")
-        return []
-    df_c = pd.read_csv(COMPANY_FILE)
-    if "公司名稱" not in df_c.columns:
-        return []
-    names = [str(x).strip() for x in df_c["公司名稱"].dropna().tolist() if str(x).strip()]
-    return sorted(list(dict.fromkeys(names)))
+    df = safe_read_csv(COMPANY_FILE, ["公司名稱"])
+    names = [str(x).strip() for x in df["公司名稱"].tolist() if str(x).strip()]
+    return sorted(set(names))
 
 
 def save_company_name(name):
-    clean_name = str(name).strip()
-    if not clean_name:
+    name = str(name).strip()
+    if not name:
         return
-    existing = load_companies()
-    if clean_name not in existing:
-        existing.append(clean_name)
-        pd.DataFrame({"公司名稱": sorted(existing)}).to_csv(COMPANY_FILE, index=False, encoding="utf-8-sig")
+    names = set(load_companies())
+    if name not in names:
+        names.add(name)
+        atomic_write_csv(pd.DataFrame({"公司名稱": sorted(names)}), COMPANY_FILE)
 
+
+def money(value):
+    return f"${int(value):,}"
+
+
+# ------------------------- 頁面樣式 -------------------------
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
+    [data-testid="stMetricValue"] {font-size: 1.65rem;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+st.title("自動化成本估價系統")
+st.caption("材料成本估價｜CSV 資料庫｜Excel 匯出")
 
 df_database = load_database()
 
-# 側邊欄：主資料庫管理
-st.sidebar.header("主資料庫維護")
-db_option = st.sidebar.radio("選擇操作", ["查看/編輯資料庫", "新增品項", "匯入更新", "備份與還原"])
+# ------------------------- 側邊欄資料庫維護 -------------------------
+st.sidebar.title("資料庫管理")
+db_menu_map = {
+    "01. 查看／編輯資料庫": "查看／編輯資料庫",
+    "02. 新增品項": "新增品項",
+    "03. 匯入更新": "匯入更新",
+    "04. 備份與還原": "備份與還原",
+}
+selected_db_menu = st.sidebar.radio("請選擇管理功能", list(db_menu_map.keys()))
+db_option = db_menu_map[selected_db_menu]
 
-if db_option == "查看/編輯資料庫":
-    st.sidebar.subheader("當前品項資料庫")
-    edited_db = st.sidebar.data_editor(df_database, num_rows="dynamic", key="db_editor")
-    if not edited_db.equals(df_database):
-        save_database(edited_db, create_backup=True)
-        st.sidebar.success("資料庫已自動備份並儲存修改！")
-        st.rerun()
+if db_option == "查看／編輯資料庫":
+    st.sidebar.subheader(f"目前共 {len(df_database)} 筆品項")
+    edited_db = st.sidebar.data_editor(
+        df_database,
+        key="db_editor",
+        num_rows="dynamic",
+        use_container_width=True,
+        column_config={
+            "單價": st.column_config.NumberColumn("單價", min_value=0, step=1, format="%d"),
+        },
+    )
+    if st.sidebar.button("儲存資料庫修改", type="primary", use_container_width=True):
+        cleaned = normalize_database(edited_db)
+        duplicates = cleaned[cleaned["物品編號"].ne("") & cleaned["物品編號"].duplicated(keep=False)]
+        if not duplicates.empty:
+            st.sidebar.error("物品編號有重複，請先修正後再儲存。")
+        else:
+            save_database(cleaned)
+            st.sidebar.success("資料庫已備份並儲存。")
+            st.rerun()
 
 elif db_option == "新增品項":
-    st.sidebar.subheader("新增品項至資料庫")
-    with st.sidebar.form("add_item_form"):
+    st.sidebar.subheader("新增材料")
+    with st.sidebar.form("add_item_form", clear_on_submit=True):
         code = st.text_input("物品編號")
         name = st.text_input("品名")
-        category = st.text_input("品牌/類別")
+        category = st.text_input("類別／品牌")
         unit = st.text_input("單位", value="只")
-        price = st.number_input("標準單價 (NT$)", min_value=0, value=None, placeholder="請輸入單價")
+        price = st.number_input("標準單價（NT$）", min_value=0, value=0, step=1)
         supplier = st.text_input("主要供應商")
-        submit = st.form_submit_button("新增品項")
+        submitted = st.form_submit_button("新增品項", type="primary", use_container_width=True)
 
-        if submit and name.strip():
-            actual_price = int(price) if price is not None else 0
+    if submitted:
+        if not name.strip():
+            st.sidebar.error("品名為必填欄位。")
+        elif code.strip() and (df_database["物品編號"] == code.strip()).any():
+            st.sidebar.error("此物品編號已存在，請確認是否重複。")
+        else:
             new_row = pd.DataFrame([{
                 "物品編號": code.strip(),
                 "品名": name.strip(),
                 "類別": category.strip(),
                 "單位": unit.strip() or "只",
-                "單價": actual_price,
+                "單價": int(price),
                 "主要供應商": supplier.strip(),
             }])
-            save_database(df_database, create_backup=True)
-            updated_db = pd.concat([df_database, new_row], ignore_index=True)
-            updated_db.to_csv(DB_FILE, index=False, encoding="utf-8-sig")
-            st.sidebar.success(f"已備份並新增品項：{name.strip()}")
+            save_database(pd.concat([df_database, new_row], ignore_index=True))
+            st.sidebar.success(f"已新增：{name.strip()}")
             st.rerun()
 
 elif db_option == "匯入更新":
-    st.sidebar.subheader("上傳 CSV 或 Excel 更新資料庫")
-    st.sidebar.caption("需包含欄位：物品編號、品名、類別、單位、單價、主要供應商")
+    st.sidebar.subheader("匯入 CSV／Excel")
+    st.sidebar.caption("檔案必須包含：" + "、".join(COLUMNS))
     uploaded_file = st.sidebar.file_uploader("選擇檔案", type=["csv", "xlsx"])
-    import_mode = st.sidebar.radio("更新方式", ["合併更新（依品名更新/新增）", "整份覆蓋"])
+    import_mode_map = {
+        "01. 合併更新（依品名）": "合併更新（依品名）",
+        "02. 整份覆蓋": "整份覆蓋",
+    }
+    selected_import_mode = st.sidebar.radio("請選擇匯入方式", list(import_mode_map.keys()))
+    import_mode = import_mode_map[selected_import_mode]
 
     if uploaded_file is not None:
         try:
             if uploaded_file.name.lower().endswith(".csv"):
-                imp_df = pd.read_csv(uploaded_file)
+                try:
+                    imported = pd.read_csv(uploaded_file, encoding="utf-8-sig", dtype=str)
+                except UnicodeDecodeError:
+                    uploaded_file.seek(0)
+                    imported = pd.read_csv(uploaded_file, encoding="cp950", dtype=str)
             else:
-                imp_df = pd.read_excel(uploaded_file)
+                imported = pd.read_excel(uploaded_file, dtype=str)
 
-            missing_cols = [c for c in COLUMNS if c not in imp_df.columns]
-            if missing_cols:
-                st.sidebar.error(f"缺少必要欄位：{', '.join(missing_cols)}")
+            missing = [col for col in COLUMNS if col not in imported.columns]
+            if missing:
+                st.sidebar.error("缺少欄位：" + "、".join(missing))
             else:
-                imp_df = imp_df[COLUMNS].copy()
-                imp_df["品名"] = imp_df["品名"].astype(str).str.strip()
-                imp_df = imp_df[imp_df["品名"] != ""]
-                imp_df["單價"] = pd.to_numeric(imp_df["單價"], errors="coerce").fillna(0).astype(int)
-
-                if st.sidebar.button("確認匯入資料庫"):
-                    save_database(df_database, create_backup=True)
+                imported = normalize_database(imported[COLUMNS])
+                imported = imported[imported["品名"].ne("")]
+                st.sidebar.write(f"讀取到 {len(imported)} 筆有效資料。")
+                if st.sidebar.button("確認匯入資料庫", type="primary", use_container_width=True):
                     if import_mode == "整份覆蓋":
-                        final_db = imp_df.reset_index(drop=True)
+                        final_df = imported
                     else:
-                        base_df = df_database.copy()
-                        base_df["品名"] = base_df["品名"].astype(str).str.strip()
-                        for _, row in imp_df.iterrows():
-                            mask = base_df["品名"] == row["品名"]
-                            if mask.any():
-                                for c in COLUMNS:
-                                    base_df.loc[mask, c] = row[c]
+                        base = df_database.copy()
+                        for _, row in imported.iterrows():
+                            matches = base.index[base["品名"] == row["品名"]].tolist()
+                            if matches:
+                                base.loc[matches, COLUMNS] = row[COLUMNS].values
                             else:
-                                base_df = pd.concat([base_df, pd.DataFrame([row])], ignore_index=True)
-                        final_db = base_df.reset_index(drop=True)
-
-                    final_db.to_csv(DB_FILE, index=False, encoding="utf-8-sig")
-                    st.sidebar.success(f"已備份舊檔並匯入 {len(imp_df)} 筆資料！")
-                    st.rerun()
-        except Exception as e:
-            st.sidebar.error(f"讀取檔案失敗：{e}")
+                                base = pd.concat([base, pd.DataFrame([row])], ignore_index=True)
+                        final_df = base
+                    duplicate_codes = final_df[
+                        final_df["物品編號"].ne("") & final_df["物品編號"].duplicated(keep=False)
+                    ]
+                    if not duplicate_codes.empty:
+                        st.sidebar.error("匯入後物品編號重複，請修正來源檔再匯入。")
+                    else:
+                        save_database(final_df)
+                        st.sidebar.success(f"匯入完成，共 {len(final_df)} 筆資料。")
+                        st.rerun()
+        except Exception as exc:
+            st.sidebar.error(f"讀取或匯入失敗：{exc}")
 
 elif db_option == "備份與還原":
-    st.sidebar.subheader("資料庫備份紀錄")
-    if st.sidebar.button("立即建立手動備份"):
-        backup_database()
-        st.sidebar.success("已建立最新備份！")
-        st.rerun()
+    st.sidebar.subheader("備份管理")
+    if st.sidebar.button("立即建立手動備份", use_container_width=True):
+        path = backup_database()
+        if path:
+            st.sidebar.success(f"備份完成：{os.path.basename(path)}")
+        else:
+            st.sidebar.info("目前資料庫尚不存在，無需備份。")
 
     os.makedirs(BACKUP_DIR, exist_ok=True)
     backup_files = sorted(
@@ -212,218 +300,271 @@ elif db_option == "備份與還原":
         reverse=True,
     )
     if backup_files:
-        selected_backup = st.sidebar.selectbox("選擇要還原的備份檔", options=backup_files)
-        if st.sidebar.button("還原此備份"):
+        selected_backup = st.sidebar.selectbox("選擇備份檔", backup_files)
+        confirm_restore = st.sidebar.checkbox("我確認要以此備份取代目前資料庫")
+        if st.sidebar.button("還原選定備份", disabled=not confirm_restore, type="primary", use_container_width=True):
             backup_database()
             shutil.copy2(os.path.join(BACKUP_DIR, selected_backup), DB_FILE)
-            st.sidebar.success(f"已還原至：{selected_backup}")
+            st.sidebar.success(f"已還原：{selected_backup}")
             st.rerun()
     else:
-        st.sidebar.info("目前尚無備份紀錄。")
+        st.sidebar.info("目前沒有備份紀錄。")
 
-# 主畫面：報價估價單製作
+# ------------------------- 報價單主畫面 -------------------------
 st.header("報價估價單製作")
-
-saved_companies = load_companies()
-col_c1, col_c2 = st.columns([1, 2])
-with col_c1:
-    picked_company = st.selectbox("歷史公司快速帶入：", options=[""] + saved_companies)
-with col_c2:
-    default_company = picked_company if picked_company else st.session_state.get("company_name_input", "")
-    company_name = st.text_input("公司名稱：", value=default_company, key="company_name_input")
 
 if "cart" not in st.session_state:
     st.session_state.cart = []
+if "selected_items" not in st.session_state:
+    st.session_state.selected_items = []
 
-if "status_msg" in st.session_state and st.session_state.status_msg:
-    msg_type, msg_text = st.session_state.status_msg
-    if msg_type == "success":
-        st.success(msg_text)
-    elif msg_type == "warning":
-        st.warning(msg_text)
-    st.session_state.status_msg = None
+companies = load_companies()
+company_options_map = {"00. 手動輸入新客戶": ""}
+for idx, comp in enumerate(companies, start=1):
+    company_options_map[f"{idx:02d}. {comp}"] = comp
 
-st.subheader("1. 勾選新增報價項目")
+company_col1, company_col2 = st.columns([1, 2])
+with company_col1:
+    selected_company_label = st.selectbox("請選擇歷史公司（快速帶入）", list(company_options_map.keys()))
+    selected_company = company_options_map[selected_company_label]
+with company_col2:
+    if "company_name" not in st.session_state:
+        st.session_state.company_name = selected_company
+    elif selected_company != st.session_state.get("last_selected_company", ""):
+        st.session_state.company_name = selected_company
+    st.session_state.last_selected_company = selected_company
+    company_name = st.text_input("客戶／公司名稱", key="company_name")
 
-categories = sorted([str(x).strip() for x in df_database["類別"].dropna().unique() if str(x).strip()])
-col_f1, col_f2 = st.columns([1, 2])
-with col_f1:
-    selected_category = st.selectbox("依品牌/類別篩選：", options=["全部類別"] + categories)
-with col_f2:
-    keyword = st.text_input("關鍵字快速搜尋品名或編號：", value="", placeholder="例如：士林、和泉、PLC、350")
+st.divider()
+st.subheader("1. 搜尋並加入報價項目")
 
-filtered_db = df_database.copy()
+categories = sorted([x for x in df_database["類別"].dropna().astype(str).str.strip().unique() if x])
+cat_options_map = {"00. 全部類別": "全部類別"}
+for idx, cat in enumerate(categories, start=1):
+    cat_options_map[f"{idx:02d}. {cat}"] = cat
+
+filter_col1, filter_col2 = st.columns([1, 2])
+with filter_col1:
+    selected_cat_label = st.selectbox("依類別篩選", list(cat_options_map.keys()))
+    selected_category = cat_options_map[selected_cat_label]
+with filter_col2:
+    keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
+
+filtered = df_database.copy()
 if selected_category != "全部類別":
-    filtered_db = filtered_db[filtered_db["類別"].astype(str).str.strip() == selected_category]
-
+    filtered = filtered[filtered["類別"] == selected_category]
 if keyword.strip():
-    kw = keyword.strip().lower()
-    mask = (
-        filtered_db["品名"].astype(str).str.lower().str.contains(kw, na=False)
-        | filtered_db["物品編號"].astype(str).str.lower().str.contains(kw, na=False)
-        | filtered_db["類別"].astype(str).str.lower().str.contains(kw, na=False)
-    )
-    filtered_db = filtered_db[mask]
+    key = keyword.strip().casefold()
+    search_columns = ["物品編號", "品名", "類別", "主要供應商"]
+    mask = pd.Series(False, index=filtered.index)
+    for col in search_columns:
+        mask |= filtered[col].astype(str).str.casefold().str.contains(key, na=False, regex=False)
+    filtered = filtered[mask]
 
-item_options = list(filtered_db.sort_values(by="品名", ascending=True)["品名"].unique())
+sorted_filtered = filtered.sort_values("品名").drop_duplicates(subset=["品名"]).reset_index(drop=True)
+item_label_to_name = {
+    f"{idx + 1:02d}. {row['品名']}": row["品名"]
+    for idx, row in sorted_filtered.iterrows()
+}
 
 st.multiselect(
-    "請勾選或搜尋要新增的品名（可多選）：",
-    options=item_options,
-    key="selected_items_key",
+    "勾選要加入的材料（可多選）",
+    options=list(item_label_to_name.keys()),
+    key="selected_items",
+    placeholder="輸入編號或關鍵字搜尋材料",
 )
 
 
-def add_to_cart_callback():
-    current_selection = st.session_state.get("selected_items_key", [])
-    if not current_selection:
-        st.session_state.status_msg = ("warning", "請先勾選至少一個品名！")
+def add_selected_items():
+    selected_labels = st.session_state.get("selected_items", [])
+    if not selected_labels:
+        st.session_state.notice = ("warning", "請先選擇至少一個品項。")
         return
 
-    if company_name and company_name.strip():
+    existing = {item["品名"] for item in st.session_state.cart}
+    added, skipped = 0, 0
+    for label in selected_labels:
+        item_name = item_label_to_name.get(label, label)
+        if item_name in existing:
+            skipped += 1
+            continue
+        match = df_database[df_database["品名"] == item_name].iloc[0]
+        price = int(match["單價"])
+        st.session_state.cart.append({
+            "物品編號": match["物品編號"],
+            "品名": match["品名"],
+            "類別": match["類別"],
+            "單位": match["單位"],
+            "數量": 1,
+            "單價 (NT$)": price,
+            "小計 (NT$)": price,
+            "備註": "",
+        })
+        existing.add(item_name)
+        added += 1
+
+    st.session_state.cart.sort(key=lambda x: x["品名"])
+    st.session_state.selected_items = []
+    st.session_state.notice = (
+        "success",
+        f"已新增 {added} 筆材料" + (f"，略過 {skipped} 筆重複品項。" if skipped else "。"),
+    )
+    if company_name.strip():
         save_company_name(company_name.strip())
 
-    existing_names = {cart_item["品名"] for cart_item in st.session_state.cart}
-    added_count = 0
-    skipped_count = 0
 
-    for item in current_selection:
-        if item in existing_names:
-            skipped_count += 1
-            continue
-        db_match = df_database[df_database["品名"] == item].iloc[0]
-        unit_price = int(db_match["單價"])
-        new_item = {
-            "品名": item,
-            "物品編號": db_match["物品編號"],
-            "品牌/類別": db_match["類別"],
-            "單位": db_match["單位"],
-            "數量": 1,
-            "標準單價 (NT$)": unit_price,
-            "小計金額 (NT$)": unit_price,
-            "備註說明": "",
-        }
-        st.session_state.cart.append(new_item)
-        existing_names.add(item)
-        added_count += 1
+st.button("+ 加入選取項目", on_click=add_selected_items, type="primary")
 
-    if st.session_state.cart:
-        cart_tmp = pd.DataFrame(st.session_state.cart).sort_values(by="品名", ascending=True)
-        st.session_state.cart = cart_tmp.to_dict("records")
-
-    st.session_state.selected_items_key = []
-    if skipped_count > 0:
-        st.session_state.status_msg = (
-            "success",
-            f"新增 {added_count} 個新品項，已略過 {skipped_count} 個重複品項。",
-        )
+if st.session_state.get("notice"):
+    notice_type, notice_text = st.session_state.notice
+    if notice_type == "success":
+        st.success(notice_text)
     else:
-        st.session_state.status_msg = ("success", f"成功加入 {added_count} 個新品項並完成排序！")
+        st.warning(notice_text)
+    st.session_state.notice = None
 
-
-st.button("+ 將勾選項目加入報價單", on_click=add_to_cart_callback)
-
+st.divider()
 st.subheader("2. 估價單明細")
+
 if st.session_state.cart:
-    with st.expander("批次調整標準單價"):
-        col_b1, col_b2, col_b3 = st.columns([1.5, 1.5, 1])
-        with col_b1:
-            adj_mode = st.selectbox("調整方式", ["依百分比調整 (%)", "依固定金額加減 (NT$)"])
-        with col_b2:
-            if adj_mode == "依百分比調整 (%)":
-                adj_val = st.number_input("調整幅度（例如加 10% 輸入 10，降 5% 輸入 -5）", value=0.0, step=1.0)
+    with st.expander("批次調整單價", expanded=False):
+        adj_col1, adj_col2, adj_col3 = st.columns([1.4, 1.5, 1])
+        with adj_col1:
+            adjust_mode = st.selectbox("調整方式", ["依百分比調整（%）", "依固定金額加減（NT$）"])
+        with adj_col2:
+            if adjust_mode == "依百分比調整（%）":
+                adjust_value = st.number_input("調整幅度（增加輸入正數，降低輸入負數）", value=0.0, step=1.0)
             else:
-                adj_val = st.number_input("加減金額（例如每筆加 50 輸入 50）", value=0, step=10)
-        with col_b3:
+                adjust_value = st.number_input("每筆加減金額", value=0, step=10)
+        with adj_col3:
             st.write("")
             st.write("")
-            if st.button("套用至明細"):
-                updated_items = []
-                for row in st.session_state.cart:
-                    base_price = int(row.get("標準單價 (NT$)", 0))
-                    qty = int(row.get("數量", 1))
-                    if adj_mode == "依百分比調整 (%)":
-                        new_price = int(round(base_price * (1.0 + float(adj_val) / 100.0)))
-                    else:
-                        new_price = int(round(base_price + float(adj_val)))
-                    new_price = max(0, new_price)
-                    new_row = dict(row)
-                    new_row["標準單價 (NT$)"] = new_price
-                    new_row["小計金額 (NT$)"] = qty * new_price
-                    updated_items.append(new_row)
-                st.session_state.cart = updated_items
-                st.session_state.status_msg = ("success", "已批次更新明細單價與小計！")
-                st.rerun()
+            apply_adjustment = st.button("套用調整", use_container_width=True)
 
-    cart_df = pd.DataFrame(st.session_state.cart).sort_values(by="品名", ascending=True)
+        if apply_adjustment:
+            for item in st.session_state.cart:
+                old_price = int(item.get("單價 (NT$)", 0))
+                if adjust_mode == "依百分比調整（%）":
+                    new_price = round(old_price * (1 + float(adjust_value) / 100))
+                else:
+                    new_price = round(old_price + float(adjust_value))
+                item["單價 (NT$)"] = max(0, int(new_price))
+                item["小計 (NT$)"] = int(item["數量"]) * item["單價 (NT$)"]
+            st.success("已套用批次單價調整。")
+            st.rerun()
 
+    cart_df = pd.DataFrame(st.session_state.cart)
     edited_cart = st.data_editor(
         cart_df,
-        column_config={
-            "數量": st.column_config.NumberColumn("數量", min_value=1, step=1, required=True),
-            "小計金額 (NT$)": st.column_config.NumberColumn("小計金額 (NT$)", disabled=True),
-        },
-        disabled=["品名", "物品編號", "品牌/類別", "單位", "標準單價 (NT$)"],
+        key="quotation_editor",
         num_rows="dynamic",
-        key="cart_editor",
+        use_container_width=True,
+        column_config={
+            "物品編號": st.column_config.TextColumn("物品編號", disabled=True),
+            "品名": st.column_config.TextColumn("品名", disabled=True),
+            "類別": st.column_config.TextColumn("類別", disabled=True),
+            "單位": st.column_config.TextColumn("單位", disabled=True),
+            "數量": st.column_config.NumberColumn("數量", min_value=1, step=1, format="%d"),
+            "單價 (NT$)": st.column_config.NumberColumn("單價 (NT$)", min_value=0, step=1, format="%d"),
+            "小計 (NT$)": st.column_config.NumberColumn("小計 (NT$)", disabled=True, format="$%d"),
+            "備註": st.column_config.TextColumn("備註"),
+        },
+        disabled=["物品編號", "品名", "類別", "單位", "小計 (NT$)"],
     )
 
-    edited_cart["數量"] = pd.to_numeric(edited_cart["數量"], errors="coerce").fillna(1).astype(int)
-    edited_cart["標準單價 (NT$)"] = pd.to_numeric(edited_cart["標準單價 (NT$)"], errors="coerce").fillna(0).astype(int)
-    edited_cart["小計金額 (NT$)"] = edited_cart["數量"] * edited_cart["標準單價 (NT$)"]
-    edited_cart = edited_cart.sort_values(by="品名", ascending=True)
+    edited_cart = edited_cart.copy()
+    edited_cart["數量"] = pd.to_numeric(edited_cart["數量"], errors="coerce").fillna(1).clip(lower=1).round().astype(int)
+    edited_cart["單價 (NT$)"] = pd.to_numeric(edited_cart["單價 (NT$)"], errors="coerce").fillna(0).clip(lower=0).round().astype(int)
+    edited_cart["小計 (NT$)"] = edited_cart["數量"] * edited_cart["單價 (NT$)"]
+    edited_cart = edited_cart.sort_values("品名").reset_index(drop=True)
+    updated_cart = edited_cart.to_dict("records")
 
-    updated_cart_list = edited_cart.to_dict("records")
-    if updated_cart_list != st.session_state.cart:
-        st.session_state.cart = updated_cart_list
+    if updated_cart != st.session_state.cart:
+        st.session_state.cart = updated_cart
         st.rerun()
 
-    total_amount = edited_cart["小計金額 (NT$)"].sum()
-    item_count = len(edited_cart)
+    total_amount = int(edited_cart["小計 (NT$)"].sum())
+    total_items = len(edited_cart)
+    metric1, metric2 = st.columns(2)
+    metric1.metric("報價品項筆數", f"{total_items} 筆")
+    metric2.metric("未稅材料成本總額", money(total_amount))
 
-    col_a, col_b = st.columns(2)
-    col_a.metric("填報品項筆數", f"{item_count} 筆")
-    col_b.metric("報價總金額 (NT$)", f"${total_amount:,.0f}")
+    action_col1, action_col2 = st.columns(2)
+    with action_col1:
+        if st.button("清空整張報價單", use_container_width=True):
+            st.session_state.cart = []
+            st.session_state.selected_items = []
+            st.rerun()
 
-    col_dl1, col_dl2 = st.columns(2)
-    if col_dl1.button("清空報價單"):
-        st.session_state.cart = []
-        st.session_state.selected_items_key = []
-        st.rerun()
+    # Excel 匯出：加入標題、格式、欄寬、凍結窗格及總計列
+    export_filename = f"{datetime.now():%Y%m%d}-{company_name.strip() or '估價單'}_成本估價.xlsx"
+    export_df = edited_cart.copy()
+    total_row = {col: "" for col in export_df.columns}
+    total_row["品名"] = "未稅總計"
+    total_row["小計 (NT$)"] = total_amount
+    export_df = pd.concat([export_df, pd.DataFrame([total_row])], ignore_index=True)
 
-    if company_name and company_name.strip():
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        export_df.to_excel(writer, index=False, sheet_name="成本估價明細", startrow=4)
+        ws = writer.sheets["成本估價明細"]
+        ws["A1"] = "成本估價單"
+        ws["A2"] = f"客戶／公司：{company_name.strip() or '（未填寫）'}"
+        ws["A3"] = f"製表日期：{datetime.now():%Y-%m-%d}"
+        ws.freeze_panes = "A6"
+
+        # 篩選範圍僅套用於表頭(第5列)至最後一筆材料列(不含總計列)
+        last_item_row = ws.max_row - 1
+        if last_item_row >= 5:
+            ws.auto_filter.ref = f"A5:H{last_item_row}"
+
+        ws["A1"].font = Font(name="Microsoft JhengHei", size=16, bold=True)
+        ws["A2"].font = Font(name="Microsoft JhengHei", size=11)
+        ws["A3"].font = Font(name="Microsoft JhengHei", size=10)
+        header_row = 5
+        for cell in ws[header_row]:
+            cell.font = Font(name="Microsoft JhengHei", bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="305496")
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        for row in ws.iter_rows(min_row=6, max_row=ws.max_row):
+            for cell in row:
+                cell.font = Font(name="Microsoft JhengHei", size=10)
+                cell.alignment = Alignment(vertical="center")
+                if cell.column in [6, 7]:
+                    cell.number_format = "#,##0"
+        total_excel_row = ws.max_row
+        for cell in ws[total_excel_row]:
+            cell.font = Font(name="Microsoft JhengHei", bold=True)
+            cell.fill = PatternFill("solid", fgColor="D9EAF7")
+        widths = {
+            "A": 22, "B": 38, "C": 20, "D": 10,
+            "E": 10, "F": 16, "G": 16, "H": 28,
+        }
+        for col_letter, width in widths.items():
+            ws.column_dimensions[col_letter].width = width
+        thin_gray = Side(style="thin", color="D9E1F2")
+        for row in ws.iter_rows(min_row=header_row, max_row=ws.max_row):
+            for cell in row:
+                cell.border = Border(bottom=thin_gray)
+
+    with action_col2:
+        st.download_button(
+            "下載 Excel 成本估價單",
+            data=buffer.getvalue(),
+            file_name=export_filename,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if company_name.strip():
         save_company_name(company_name.strip())
 
-    today_str = datetime.now().strftime("%Y%m%d")
-    name_suffix = company_name.strip() if company_name and company_name.strip() else "估價單"
-    export_filename = f"{today_str}-{name_suffix}_成本.xlsx"
+else:
+    st.info("目前估價單是空的，請先搜尋材料並加入報價單。")
 
-    total_row = pd.DataFrame([{
-        "品名": "總計",
-        "物品編號": "",
-        "品牌/類別": "",
-        "單位": "",
-        "數量": "",
-        "標準單價 (NT$)": "",
-        "小計金額 (NT$)": total_amount,
-        "備註說明": "",
-    }])
-    export_df = pd.concat([edited_cart, total_row], ignore_index=True)
-
-    excel_buffer = BytesIO()
-    with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
-        export_df.to_excel(writer, index=False, sheet_name="成本估價明細")
-
-    col_dl2.download_button(
-        label="下載報價單 (Excel)",
-        data=excel_buffer.getvalue(),
-        file_name=export_filename,
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
-sorted_df = filtered_db.sort_values(by="品名", ascending=True).reset_index(drop=True)
-option_map = {
-    f"{idx + 1:02d}. {row['品名']}（{row['類別']}）": row["品名"]
-    for idx, row in sorted_df.iterrows()
-}
-
-
+with st.expander("系統資訊與資料檔位置"):
+    st.write(f"材料資料庫：`{os.path.abspath(DB_FILE)}`")
+    st.write(f"客戶名稱資料：`{os.path.abspath(COMPANY_FILE)}`")
+    st.write(f"備份資料夾：`{os.path.abspath(BACKUP_DIR)}`")
+    st.caption("請定期將 database.csv、companies.csv 與 backups 資料夾複製到其他位置備份。")
