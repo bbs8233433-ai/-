@@ -9,11 +9,12 @@ import streamlit as st
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 # ============================================================
-# 成本估價系統（CSV 資料庫 + Excel 匯出）
+# 成本估價系統（CSV 版本）
+# 安裝：pip install streamlit pandas openpyxl
+# 執行：streamlit run app.py
 # ============================================================
 
 st.set_page_config(page_title="成本估價系統", layout="wide")
-st.markdown('<div translate="no">', unsafe_allow_html=True)
 
 DB_FILE = "database.csv"
 COMPANY_FILE = "companies.csv"
@@ -162,6 +163,50 @@ st.markdown(
     <style>
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
+
+    /* 僅套用於主畫面的店鋪單選清單：深灰色整列、白字、右側圓形選取鈕 */
+    section.main div[data-testid="stRadio"] > label {display: none;}
+    section.main div[data-testid="stRadio"] > div {
+        display: flex;
+        flex-direction: column;
+        gap: 0 !important;
+        background: #4b4b50;
+        border-radius: 18px;
+        overflow: hidden;
+    }
+    section.main div[data-testid="stRadio"] div[role="radiogroup"] {
+        gap: 0 !important;
+        width: 100%;
+    }
+    section.main div[data-testid="stRadio"] label {
+        display: flex;
+        flex-direction: row-reverse;
+        justify-content: space-between;
+        align-items: center;
+        width: 100%;
+        padding: 17px 18px;
+        margin: 0 !important;
+        min-height: 66px;
+        border-bottom: 1px solid #68686e;
+        color: #ffffff !important;
+        font-size: 1.25rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    section.main div[data-testid="stRadio"] label:hover {
+        background: #58585e;
+    }
+    section.main div[data-testid="stRadio"] label:last-child {border-bottom: 0;}
+    section.main div[data-testid="stRadio"] label p {color: #ffffff !important;}
+    section.main div[data-testid="stRadio"] label > div:first-child {margin-right: 0 !important;}
+    section.main div[data-testid="stRadio"] input {accent-color: #3985ff;}
+    @media (max-width: 640px) {
+        section.main div[data-testid="stRadio"] label {
+            font-size: 1.08rem;
+            padding: 15px 13px;
+            min-height: 60px;
+        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -173,14 +218,10 @@ df_database = load_database()
 
 # ------------------------- 側邊欄資料庫維護 -------------------------
 st.sidebar.title("資料庫管理")
-db_menu_map = {
-    "01. 查看／編輯資料庫": "查看／編輯資料庫",
-    "02. 新增品項": "新增品項",
-    "03. 匯入更新": "匯入更新",
-    "04. 備份與還原": "備份與還原",
-}
-selected_db_menu = st.sidebar.radio("請選擇管理功能", list(db_menu_map.keys()))
-db_option = db_menu_map[selected_db_menu]
+db_option = st.sidebar.radio(
+    "管理功能",
+    ["查看／編輯資料庫", "新增品項", "匯入更新", "備份與還原"],
+)
 
 if db_option == "查看／編輯資料庫":
     st.sidebar.subheader(f"目前共 {len(df_database)} 筆品項")
@@ -236,12 +277,7 @@ elif db_option == "匯入更新":
     st.sidebar.subheader("匯入 CSV／Excel")
     st.sidebar.caption("檔案必須包含：" + "、".join(COLUMNS))
     uploaded_file = st.sidebar.file_uploader("選擇檔案", type=["csv", "xlsx"])
-    import_mode_map = {
-        "01. 合併更新（依品名）": "合併更新（依品名）",
-        "02. 整份覆蓋": "整份覆蓋",
-    }
-    selected_import_mode = st.sidebar.radio("請選擇匯入方式", list(import_mode_map.keys()))
-    import_mode = import_mode_map[selected_import_mode]
+    import_mode = st.sidebar.radio("匯入方式", ["合併更新（依品名）", "整份覆蓋"])
 
     if uploaded_file is not None:
         try:
@@ -313,24 +349,41 @@ elif db_option == "備份與還原":
 # ------------------------- 報價單主畫面 -------------------------
 st.header("報價估價單製作")
 
+STORE_OPTIONS = [
+    "01. 台北館前路店",
+    "02. 台北中華路店",
+    "03. 高雄夢時代店",
+    "04. 新北中和環球店",
+    "05. 台北民權建國店",
+    "06. 台中黎明市政南店",
+    "07. 台中福科路店",
+    "08. 台南南紡店",
+    "09. 台南安平店",
+    "10. 台中漢口路店",
+]
+
+st.subheader("請選擇店鋪")
+selected_store = st.radio(
+    "店鋪清單",
+    options=STORE_OPTIONS,
+    index=0,
+    key="selected_store",
+    label_visibility="collapsed",
+)
+
 if "cart" not in st.session_state:
     st.session_state.cart = []
 if "selected_items" not in st.session_state:
     st.session_state.selected_items = []
 
 companies = load_companies()
-company_options_map = {"00. 手動輸入新客戶": ""}
-for idx, comp in enumerate(companies, start=1):
-    company_options_map[f"{idx:02d}. {comp}"] = comp
-
 company_col1, company_col2 = st.columns([1, 2])
 with company_col1:
-    selected_company_label = st.selectbox("請選擇歷史公司（快速帶入）", list(company_options_map.keys()))
-    selected_company = company_options_map[selected_company_label]
+    selected_company = st.selectbox("歷史公司快速帶入", [""] + companies)
 with company_col2:
     if "company_name" not in st.session_state:
         st.session_state.company_name = selected_company
-    elif selected_company != st.session_state.get("last_selected_company", ""):
+    elif selected_company and selected_company != st.session_state.get("last_selected_company", ""):
         st.session_state.company_name = selected_company
     st.session_state.last_selected_company = selected_company
     company_name = st.text_input("客戶／公司名稱", key="company_name")
@@ -339,14 +392,9 @@ st.divider()
 st.subheader("1. 搜尋並加入報價項目")
 
 categories = sorted([x for x in df_database["類別"].dropna().astype(str).str.strip().unique() if x])
-cat_options_map = {"00. 全部類別": "全部類別"}
-for idx, cat in enumerate(categories, start=1):
-    cat_options_map[f"{idx:02d}. {cat}"] = cat
-
 filter_col1, filter_col2 = st.columns([1, 2])
 with filter_col1:
-    selected_cat_label = st.selectbox("依類別篩選", list(cat_options_map.keys()))
-    selected_category = cat_options_map[selected_cat_label]
+    selected_category = st.selectbox("依類別篩選", ["全部類別"] + categories)
 with filter_col2:
     keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
 
@@ -361,30 +409,24 @@ if keyword.strip():
         mask |= filtered[col].astype(str).str.casefold().str.contains(key, na=False, regex=False)
     filtered = filtered[mask]
 
-sorted_filtered = filtered.sort_values("品名").drop_duplicates(subset=["品名"]).reset_index(drop=True)
-item_label_to_name = {
-    f"{idx + 1:02d}. {row['品名']}": row["品名"]
-    for idx, row in sorted_filtered.iterrows()
-}
-
+item_options = filtered.sort_values("品名")["品名"].drop_duplicates().tolist()
 st.multiselect(
     "勾選要加入的材料（可多選）",
-    options=list(item_label_to_name.keys()),
+    options=item_options,
     key="selected_items",
-    placeholder="輸入編號或關鍵字搜尋材料",
+    placeholder="輸入關鍵字搜尋材料",
 )
 
 
 def add_selected_items():
-    selected_labels = st.session_state.get("selected_items", [])
-    if not selected_labels:
+    selected = st.session_state.get("selected_items", [])
+    if not selected:
         st.session_state.notice = ("warning", "請先選擇至少一個品項。")
         return
 
     existing = {item["品名"] for item in st.session_state.cart}
     added, skipped = 0, 0
-    for label in selected_labels:
-        item_name = item_label_to_name.get(label, label)
+    for item_name in selected:
         if item_name in existing:
             skipped += 1
             continue
@@ -413,7 +455,7 @@ def add_selected_items():
         save_company_name(company_name.strip())
 
 
-st.button("+ 加入選取項目", on_click=add_selected_items, type="primary")
+st.button("＋ 加入選取項目", on_click=add_selected_items, type="primary")
 
 if st.session_state.get("notice"):
     notice_type, notice_text = st.session_state.notice
@@ -506,27 +548,29 @@ if st.session_state.cart:
 
     buffer = BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        export_df.to_excel(writer, index=False, sheet_name="成本估價明細", startrow=4)
+        export_df.to_excel(writer, index=False, sheet_name="成本估價明細", startrow=5)
         ws = writer.sheets["成本估價明細"]
         ws["A1"] = "成本估價單"
-        ws["A2"] = f"客戶／公司：{company_name.strip() or '（未填寫）'}"
-        ws["A3"] = f"製表日期：{datetime.now():%Y-%m-%d}"
-        ws.freeze_panes = "A6"
+        ws["A2"] = f"店鋪：{selected_store}"
+        ws["A3"] = f"客戶／公司：{company_name.strip() or '（未填寫）'}"
+        ws["A4"] = f"製表日期：{datetime.now():%Y-%m-%d}"
+        ws.freeze_panes = "A7"
 
-        # 篩選範圍僅套用於表頭(第5列)至最後一筆材料列(不含總計列)
+        # 篩選範圍僅套用於第 6 列欄位標題至最後一筆材料列（不含總計列）
         last_item_row = ws.max_row - 1
-        if last_item_row >= 5:
-            ws.auto_filter.ref = f"A5:H{last_item_row}"
+        if last_item_row >= 6:
+            ws.auto_filter.ref = f"A6:H{last_item_row}"
 
         ws["A1"].font = Font(name="Microsoft JhengHei", size=16, bold=True)
         ws["A2"].font = Font(name="Microsoft JhengHei", size=11)
-        ws["A3"].font = Font(name="Microsoft JhengHei", size=10)
-        header_row = 5
+        ws["A3"].font = Font(name="Microsoft JhengHei", size=11)
+        ws["A4"].font = Font(name="Microsoft JhengHei", size=10)
+        header_row = 6
         for cell in ws[header_row]:
             cell.font = Font(name="Microsoft JhengHei", bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="305496")
             cell.alignment = Alignment(horizontal="center", vertical="center")
-        for row in ws.iter_rows(min_row=6, max_row=ws.max_row):
+        for row in ws.iter_rows(min_row=7, max_row=ws.max_row):
             for cell in row:
                 cell.font = Font(name="Microsoft JhengHei", size=10)
                 cell.alignment = Alignment(vertical="center")
