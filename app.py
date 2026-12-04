@@ -157,12 +157,54 @@ def money(value):
     return f"${int(value):,}"
 
 
+def floating_select(label, menu_title, options, key_prefix):
+    """桌機用下拉選單；手機版用深灰底浮動單選彈出視窗。"""
+    if not options:
+        return ""
+
+    state_key = f"{key_prefix}_val"
+    if state_key not in st.session_state or st.session_state[state_key] not in options:
+        st.session_state[state_key] = options[0]
+
+    idx = options.index(st.session_state[state_key])
+
+    st.markdown('<div class="desktop-only-select">', unsafe_allow_html=True)
+    desktop_choice = st.selectbox(label, options, index=idx, key=f"{key_prefix}_desk")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    st.markdown('<div class="mobile-only-popover">', unsafe_allow_html=True)
+    st.caption(label)
+    with st.popover(st.session_state[state_key]):
+        st.markdown(
+            f"<div style='padding:12px 16px;color:#e5e5ea;font-weight:700;font-size:1rem;border-bottom:1px solid #68686e;'>{menu_title}</div>",
+            unsafe_allow_html=True,
+        )
+        mobile_choice = st.radio(
+            menu_title,
+            options,
+            index=idx,
+            key=f"{key_prefix}_mob",
+            label_visibility="collapsed",
+        )
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    if mobile_choice != st.session_state[state_key]:
+        st.session_state[state_key] = mobile_choice
+    elif desktop_choice != st.session_state[state_key]:
+        st.session_state[state_key] = desktop_choice
+
+    return st.session_state[state_key]
+
+
 # ------------------------- 頁面樣式 -------------------------
 st.markdown(
     """
     <style>
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
+
+    .desktop-only-select {display: block;}
+    .mobile-only-popover {display: none;}
 
     /* 下拉選單浮層：桌機與手機共用 */
     div[data-baseweb="popover"] {
@@ -190,20 +232,70 @@ st.markdown(
         .block-container {
             padding: 0.8rem 0.7rem 1.5rem 0.7rem;
         }
-        div[data-testid="stSelectbox"] > div > div,
+        .desktop-only-select {display: none;}
+        .mobile-only-popover {display: block;}
+
+        .mobile-only-popover button {
+            width: 100% !important;
+            justify-content: space-between !important;
+            min-height: 48px !important;
+            font-size: 1.05rem !important;
+            font-weight: 600 !important;
+        }
+
         div[data-testid="stMultiSelect"] > div > div {
             min-height: 48px;
             font-size: 1.05rem;
         }
-        /* 手機選單維持浮層，不擠開下方頁面內容 */
-        div[data-baseweb="popover"] {
-            z-index: 2147483000 !important;
-            width: auto !important;
-            max-width: calc(100vw - 24px) !important;
+
+        /* 手機彈出式單選視窗樣式（深灰底＋右側圓形單選鈕） */
+        div[data-testid="stPopover"] > div,
+        div[data-baseweb="popover"] > div {
+            background: #4b4b50 !important;
+            border: 1px solid #68686e !important;
+            border-radius: 18px !important;
+            padding: 0 !important;
+            max-height: 65vh !important;
+            overflow-y: auto !important;
+            width: min(92vw, 420px) !important;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5) !important;
         }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] > label {
+            display: none !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] div[role="radiogroup"] {
+            gap: 0 !important;
+            width: 100% !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] label {
+            display: flex !important;
+            flex-direction: row-reverse !important;
+            justify-content: space-between !important;
+            align-items: center !important;
+            width: 100% !important;
+            padding: 15px 16px !important;
+            margin: 0 !important;
+            min-height: 58px !important;
+            border-bottom: 1px solid #68686e !important;
+            color: #ffffff !important;
+            font-size: 1.05rem !important;
+            font-weight: 700 !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] label:last-child {
+            border-bottom: 0 !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] label p {
+            color: #ffffff !important;
+            margin: 0 !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] input {
+            accent-color: #3985ff !important;
+        }
+
         div[data-baseweb="popover"] [role="option"] {
             min-height: 48px !important;
             font-size: 1rem !important;
+            color: #ffffff !important;
         }
     }
     </style>
@@ -362,7 +454,12 @@ for idx, comp in enumerate(companies, start=1):
 
 company_col1, company_col2 = st.columns([1, 2])
 with company_col1:
-    picked_company_label = st.selectbox("歷史公司快速帶入", list(company_map.keys()))
+    picked_company_label = floating_select(
+        label="歷史公司快速帶入",
+        menu_title="請選擇歷史公司",
+        options=list(company_map.keys()),
+        key_prefix="company_pick",
+    )
     selected_company = company_map.get(picked_company_label, "")
 with company_col2:
     if "company_name" not in st.session_state:
@@ -382,7 +479,12 @@ for idx, cat in enumerate(categories, start=1):
 
 filter_col1, filter_col2 = st.columns([1, 2])
 with filter_col1:
-    picked_cat_label = st.selectbox("依類別篩選", list(cat_map.keys()))
+    picked_cat_label = floating_select(
+        label="依類別篩選",
+        menu_title="請選擇類別",
+        options=list(cat_map.keys()),
+        key_prefix="cat_pick",
+    )
     selected_category = cat_map.get(picked_cat_label, "全部類別")
 with filter_col2:
     keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
@@ -471,7 +573,12 @@ if st.session_state.cart:
         }
         adj_col1, adj_col2, adj_col3 = st.columns([1.4, 1.5, 1])
         with adj_col1:
-            picked_adj_label = st.selectbox("調整方式", list(adj_mode_map.keys()))
+            picked_adj_label = floating_select(
+                label="調整方式",
+                menu_title="請選擇調整方式",
+                options=list(adj_mode_map.keys()),
+                key_prefix="adj_pick",
+            )
             adjust_mode = adj_mode_map.get(picked_adj_label, "依百分比調整（%）")
         with adj_col2:
             if adjust_mode == "依百分比調整（%）":
