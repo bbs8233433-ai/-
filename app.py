@@ -159,7 +159,7 @@ def money(value):
 
 
 def render_floating_radio(trigger_label, menu_title, options_list, state_key, radio_key, default_value=None):
-    """在桌機顯示編號下拉選單；在手機版（<= 768px）以浮動式單選清單呈現。"""
+    """渲染編號下拉選單，並在手機版最佳化觸控高度與字體。"""
     if not options_list:
         return ""
 
@@ -167,101 +167,15 @@ def render_floating_radio(trigger_label, menu_title, options_list, state_key, ra
     if state_key not in st.session_state or st.session_state[state_key] not in options_list:
         st.session_state[state_key] = fallback
 
-    st.markdown(
-        """
-        <style>
-        .desktop-select-wrap {display: block;}
-        .mobile-popover-wrap {display: none;}
-        @media (max-width: 768px) {
-            .desktop-select-wrap {display: none;}
-            .mobile-popover-wrap {display: block;}
-            div[data-testid="stPopover"] > div {
-                background: #4b4b50 !important;
-                border: 1px solid #68686e !important;
-                border-radius: 18px !important;
-                padding: 0 !important;
-                max-height: 65vh;
-                overflow-y: auto;
-                box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] > label {
-                display: none;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] div[role="radiogroup"] {
-                gap: 0 !important;
-                width: 100%;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] label {
-                display: flex;
-                flex-direction: row-reverse;
-                justify-content: space-between;
-                align-items: center;
-                width: 100%;
-                padding: 15px 16px;
-                margin: 0 !important;
-                min-height: 58px;
-                border-bottom: 1px solid #68686e;
-                color: #ffffff !important;
-                font-size: 1.05rem;
-                font-weight: 700;
-                cursor: pointer;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] label:hover {
-                background: #58585e;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] label:last-child {
-                border-bottom: 0;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] label p {
-                color: #ffffff !important;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] label > div:first-child {
-                margin-right: 0 !important;
-            }
-            div[data-testid="stPopover"] div[data-testid="stRadio"] input {
-                accent-color: #3985ff;
-            }
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    def _on_desktop_change():
-        st.session_state[state_key] = st.session_state[f"{radio_key}_desktop"]
-
-    def _on_mobile_change():
-        st.session_state[state_key] = st.session_state[f"{radio_key}_mobile"]
-
     current_idx = options_list.index(st.session_state[state_key])
-
-    st.markdown('<div class="desktop-select-wrap">', unsafe_allow_html=True)
-    st.selectbox(
+    picked = st.selectbox(
         trigger_label,
         options=options_list,
         index=current_idx,
-        key=f"{radio_key}_desktop",
-        on_change=_on_desktop_change,
+        key=radio_key,
     )
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    st.markdown('<div class="mobile-popover-wrap">', unsafe_allow_html=True)
-    with st.popover(f"{trigger_label}：{st.session_state[state_key]}", use_container_width=True):
-        st.markdown(
-            f"<div style='padding:12px 16px;color:#e2e2e7;font-weight:700;border-bottom:1px solid #68686e;'>{menu_title}</div>",
-            unsafe_allow_html=True,
-        )
-        st.radio(
-            menu_title,
-            options=options_list,
-            index=current_idx,
-            key=f"{radio_key}_mobile",
-            label_visibility="collapsed",
-            on_change=_on_mobile_change,
-        )
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    return st.session_state[state_key]
+    st.session_state[state_key] = picked
+    return picked
 
 
 # ------------------------- 頁面樣式 -------------------------
@@ -270,6 +184,12 @@ st.markdown(
     <style>
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
+    @media (max-width: 768px) {
+        div[data-testid="stSelectbox"] > div > div {
+            min-height: 48px;
+            font-size: 1.05rem;
+        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -510,194 +430,3 @@ def add_selected_items():
         if item_name in existing:
             skipped += 1
             continue
-        match = df_database[df_database["品名"] == item_name].iloc[0]
-        price = int(match["單價"])
-        st.session_state.cart.append({
-            "物品編號": match["物品編號"],
-            "品名": match["品名"],
-            "類別": match["類別"],
-            "單位": match["單位"],
-            "數量": 1,
-            "單價 (NT$)": price,
-            "小計 (NT$)": price,
-            "備註": "",
-        })
-        existing.add(item_name)
-        added += 1
-
-    st.session_state.cart.sort(key=lambda x: x["品名"])
-    st.session_state.selected_items = []
-    st.session_state.notice = (
-        "success",
-        f"已新增 {added} 筆材料" + (f"，略過 {skipped} 筆重複品項。" if skipped else "。"),
-    )
-    if company_name.strip():
-        save_company_name(company_name.strip())
-
-
-st.button("＋ 加入選取項目", on_click=add_selected_items, type="primary")
-
-if st.session_state.get("notice"):
-    notice_type, notice_text = st.session_state.notice
-    if notice_type == "success":
-        st.success(notice_text)
-    else:
-        st.warning(notice_text)
-    st.session_state.notice = None
-
-st.divider()
-st.subheader("2. 估價單明細")
-
-if st.session_state.cart:
-    with st.expander("批次調整單價", expanded=False):
-        adj_mode_map = {
-            "01. 依百分比調整（%）": "依百分比調整（%）",
-            "02. 依固定金額加減（NT$）": "依固定金額加減（NT$）",
-        }
-        adj_col1, adj_col2, adj_col3 = st.columns([1.4, 1.5, 1])
-        with adj_col1:
-            picked_adj_label = render_floating_radio(
-                trigger_label="調整方式",
-                menu_title="請選擇調整方式",
-                options=list(adj_mode_map.keys()),
-                state_key="selected_adj_label_state",
-                radio_key="adj_mode_selector",
-                default_value="01. 依百分比調整（%）",
-            )
-            adjust_mode = adj_mode_map.get(picked_adj_label, "依百分比調整（%）")
-        with adj_col2:
-            if adjust_mode == "依百分比調整（%）":
-                adjust_value = st.number_input("調整幅度（增加輸入正數，降低輸入負數）", value=0.0, step=1.0)
-            else:
-                adjust_value = st.number_input("每筆加減金額", value=0, step=10)
-        with adj_col3:
-            st.write("")
-            st.write("")
-            apply_adjustment = st.button("套用調整", use_container_width=True)
-
-        if apply_adjustment:
-            for item in st.session_state.cart:
-                old_price = int(item.get("單價 (NT$)", 0))
-                if adjust_mode == "依百分比調整（%）":
-                    new_price = round(old_price * (1 + float(adjust_value) / 100))
-                else:
-                    new_price = round(old_price + float(adjust_value))
-                item["單價 (NT$)"] = max(0, int(new_price))
-                item["小計 (NT$)"] = int(item["數量"]) * item["單價 (NT$)"]
-            st.success("已套用批次單價調整。")
-            st.rerun()
-
-    cart_df = pd.DataFrame(st.session_state.cart)
-    edited_cart = st.data_editor(
-        cart_df,
-        key="quotation_editor",
-        num_rows="dynamic",
-        use_container_width=True,
-        column_config={
-            "物品編號": st.column_config.TextColumn("物品編號", disabled=True),
-            "品名": st.column_config.TextColumn("品名", disabled=True),
-            "類別": st.column_config.TextColumn("類別", disabled=True),
-            "單位": st.column_config.TextColumn("單位", disabled=True),
-            "數量": st.column_config.NumberColumn("數量", min_value=1, step=1, format="%d"),
-            "單價 (NT$)": st.column_config.NumberColumn("單價 (NT$)", min_value=0, step=1, format="%d"),
-            "小計 (NT$)": st.column_config.NumberColumn("小計 (NT$)", disabled=True, format="$%d"),
-            "備註": st.column_config.TextColumn("備註"),
-        },
-        disabled=["物品編號", "品名", "類別", "單位", "小計 (NT$)"],
-    )
-
-    edited_cart = edited_cart.copy()
-    edited_cart["數量"] = pd.to_numeric(edited_cart["數量"], errors="coerce").fillna(1).clip(lower=1).round().astype(int)
-    edited_cart["單價 (NT$)"] = pd.to_numeric(edited_cart["單價 (NT$)"], errors="coerce").fillna(0).clip(lower=0).round().astype(int)
-    edited_cart["小計 (NT$)"] = edited_cart["數量"] * edited_cart["單價 (NT$)"]
-    edited_cart = edited_cart.sort_values("品名").reset_index(drop=True)
-    updated_cart = edited_cart.to_dict("records")
-
-    if updated_cart != st.session_state.cart:
-        st.session_state.cart = updated_cart
-        st.rerun()
-
-    total_amount = int(edited_cart["小計 (NT$)"].sum())
-    total_items = len(edited_cart)
-    metric1, metric2 = st.columns(2)
-    metric1.metric("報價品項筆數", f"{total_items} 筆")
-    metric2.metric("未稅材料成本總額", money(total_amount))
-
-    action_col1, action_col2 = st.columns(2)
-    with action_col1:
-        if st.button("清空整張報價單", use_container_width=True):
-            st.session_state.cart = []
-            st.session_state.selected_items = []
-            st.rerun()
-
-    # Excel 匯出：加入標題、格式、欄寬、凍結窗格及總計列
-    export_filename = f"{datetime.now():%Y%m%d}-{company_name.strip() or '估價單'}_成本估價.xlsx"
-    export_df = edited_cart.copy()
-    total_row = {col: "" for col in export_df.columns}
-    total_row["品名"] = "未稅總計"
-    total_row["小計 (NT$)"] = total_amount
-    export_df = pd.concat([export_df, pd.DataFrame([total_row])], ignore_index=True)
-
-    buffer = BytesIO()
-    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        export_df.to_excel(writer, index=False, sheet_name="成本估價明細", startrow=4)
-        ws = writer.sheets["成本估價明細"]
-        ws["A1"] = "成本估價單"
-        ws["A2"] = f"客戶／公司：{company_name.strip() or '（未填寫）'}"
-        ws["A3"] = f"製表日期：{datetime.now():%Y-%m-%d}"
-        ws.freeze_panes = "A6"
-
-        last_item_row = ws.max_row - 1
-        if last_item_row >= 5:
-            ws.auto_filter.ref = f"A5:H{last_item_row}"
-
-        ws["A1"].font = Font(name="Microsoft JhengHei", size=16, bold=True)
-        ws["A2"].font = Font(name="Microsoft JhengHei", size=11)
-        ws["A3"].font = Font(name="Microsoft JhengHei", size=10)
-        header_row = 5
-        for cell in ws[header_row]:
-            cell.font = Font(name="Microsoft JhengHei", bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="305496")
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-        for row in ws.iter_rows(min_row=6, max_row=ws.max_row):
-            for cell in row:
-                cell.font = Font(name="Microsoft JhengHei", size=10)
-                cell.alignment = Alignment(vertical="center")
-                if cell.column in [6, 7]:
-                    cell.number_format = "#,##0"
-        total_excel_row = ws.max_row
-        for cell in ws[total_excel_row]:
-            cell.font = Font(name="Microsoft JhengHei", bold=True)
-            cell.fill = PatternFill("solid", fgColor="D9EAF7")
-        widths = {
-            "A": 22, "B": 38, "C": 20, "D": 10,
-            "E": 10, "F": 16, "G": 16, "H": 28,
-        }
-        for col_letter, width in widths.items():
-            ws.column_dimensions[col_letter].width = width
-        thin_gray = Side(style="thin", color="D9E1F2")
-        for row in ws.iter_rows(min_row=header_row, max_row=ws.max_row):
-            for cell in row:
-                cell.border = Border(bottom=thin_gray)
-
-    with action_col2:
-        st.download_button(
-            "下載 Excel 成本估價單",
-            data=buffer.getvalue(),
-            file_name=export_filename,
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
-            use_container_width=True,
-        )
-
-    if company_name.strip():
-        save_company_name(company_name.strip())
-
-else:
-    st.info("目前估價單是空的，請先搜尋材料並加入報價單。")
-
-with st.expander("系統資訊與資料檔位置"):
-    st.write(f"材料資料庫：`{os.path.abspath(DB_FILE)}`")
-    st.write(f"客戶名稱資料：`{os.path.abspath(COMPANY_FILE)}`")
-    st.write(f"備份資料夾：`{os.path.abspath(BACKUP_DIR)}`")
-    st.caption("請定期將 database.csv、companies.csv 與 backups 資料夾複製到其他位置備份。")
