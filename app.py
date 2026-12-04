@@ -422,3 +422,11 @@ if st.session_state.cart:
     )
 else:
     st.info("目前報價單為空，請從上方勾選品名並點擊加入。")
+db_menu = {
+    "01. 查看/編輯資料庫": "查看/編輯資料庫",
+    "02. 新增品項": "新增品項",
+    "03. 匯入更新": "匯入更新",
+    "04. 備份與還原": "備份與還原",
+}
+selected_label = st.sidebar.radio("請選擇操作", list(db_menu.keys()))
+db_option = db_menu[selected_label]
