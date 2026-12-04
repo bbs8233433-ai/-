@@ -163,10 +163,43 @@ st.markdown(
     <style>
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
+
+    /* 下拉選單浮層：避免被手機版容器或側邊欄遮住 */
+    [data-baseweb="popover"],
+    [data-baseweb="popover"] > div,
+    [data-baseweb="menu"] {
+        z-index: 999999 !important;
+    }
+    [data-baseweb="popover"] {
+        background: white !important;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22) !important;
+        border: 1px solid rgba(0, 0, 0, 0.12) !important;
+        border-radius: 10px !important;
+        overflow: visible !important;
+    }
+    [data-baseweb="menu"] {
+        max-height: min(55vh, 420px) !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
     @media (max-width: 768px) {
-        div[data-testid="stSelectbox"] > div > div {
+        .block-container {
+            padding: 0.8rem 0.7rem 1.5rem 0.7rem;
+        }
+        div[data-testid="stSelectbox"] > div > div,
+        div[data-testid="stMultiSelect"] > div > div {
             min-height: 48px;
             font-size: 1.05rem;
+        }
+        [data-baseweb="popover"] {
+            max-width: calc(100vw - 24px) !important;
+        }
+        [data-baseweb="menu"] [role="option"] {
+            min-height: 44px !important;
+            padding-top: 10px !important;
+            padding-bottom: 10px !important;
+            font-size: 1rem !important;
         }
     }
     </style>
