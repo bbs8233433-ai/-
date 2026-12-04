@@ -45,4 +45,252 @@ INITIAL_DATA = [
     ["YW1B-M1E10G", "和泉平頭押扣-1A-綠", "按鈕(綠)", "只", 55, "三雨水電材料有限公司"],
     ["TN2-B1", "單孔開關盒", "按鈕盒", "只", 78, "三雨水電材料有限公司"],
     ["JJA1-242415-1.2T", "鐵明箱240*240*150 厚1.2mm 鐵底", "烤漆箱", "只", 650, "三雨水電材料有限公司"],
-    ["JJA1-363615
+    ["JJA1-363615-1.2T", "鐵明箱360*360*150 厚1.2mm 鐵底", "烤漆箱", "只", 700, "三雨水電材料有限公司"],
+    ["JJA1-454517-1.2T", "鐵明箱450*450*180 厚1.2mm 鐵底", "烤漆箱", "只", 1000, "三雨水電材料有限公司"],
+    ["JJA1-604517-1.2T", "鐵明箱600*450*170 厚1.2mm 鐵底", "烤漆箱", "只", 1600, "三雨水電材料有限公司"],
+    ["JJA1-705016-1.2T", "鐵明箱700*500*160 厚1.2mm 鐵底", "烤漆箱", "只", 3100, "三雨水電材料有限公司"],
+    ["QCE-3P50A", "東元無熔絲3P50A", "無熔絲開關", "只", 334, "三雨水電材料有限公司"],
+    ["MW-HDR-30-24 1.5A", "明緯軌道式電源供應器 30w 24V", "電源供應器 30w", "只", 350, "三雨水電材料有限公司"],
+    ["LED-S9-220-Y", "卡式燈泡LED AC/220V", "燈泡 220V", "只", 35, "三雨水電材料有限公司"],
+    ["TN2SS4B-1AA", "天德選擇三段 1A-0-1A黑", "選擇開關", "只", 96, "三雨水電材料有限公司"],
+    ["YW1S-2E10", "和泉選擇開關二段 1A", "選擇開關", "只", 57, "三雨水電材料有限公司"],
+    ["RJ2S-CL A220", "和泉薄型繼電器 2P AC220V", "繼電器 220V", "只", 90, "三雨水電材料有限公司"],
+    ["RJ2S-CL D24", "和泉薄型繼電器 2P DC24V", "繼電器 24V", "只", 90, "三雨水電材料有限公司"],
+    ["SJ2S-05BS", "和泉薄型繼電器座 2P", "繼電器座", "只", 50, "三雨水電材料有限公司"],
+    ["EP", "變壓器1Φ5A 380V 轉 220V", "變壓器", "台", 1995, "利能電機"],
+]
+
+
+def safe_read_csv(path, columns=None):
+    """以 UTF-8-SIG 讀取 CSV，並兼容舊檔案。"""
+    if not os.path.exists(path):
+        return pd.DataFrame(columns=columns or [])
+    try:
+        df = pd.read_csv(path, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+    except UnicodeDecodeError:
+        df = pd.read_csv(path, encoding="cp950", dtype=str, keep_default_na=False)
+    if columns:
+        for col in columns:
+            if col not in df.columns:
+                df[col] = ""
+        df = df[columns]
+    return df
+
+
+def atomic_write_csv(df, path):
+    """先寫暫存檔，再取代正式檔，降低寫檔中斷造成資料損壞的風險。"""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix="tmp_", suffix=".csv", dir=folder)
+    os.close(fd)
+    try:
+        df.to_csv(temp_path, index=False, encoding="utf-8-sig")
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def normalize_database(df):
+    df = df.copy()
+    for col in COLUMNS:
+        if col not in df.columns:
+            df[col] = ""
+    df = df[COLUMNS]
+    for col in ["物品編號", "品名", "類別", "單位", "主要供應商"]:
+        df[col] = df[col].fillna("").astype(str).str.strip()
+    df["單價"] = pd.to_numeric(df["單價"], errors="coerce").fillna(0).clip(lower=0).round().astype(int)
+    return df.reset_index(drop=True)
+
+
+def load_database():
+    if not os.path.exists(DB_FILE):
+        initial_df = pd.DataFrame(INITIAL_DATA, columns=COLUMNS)
+        atomic_write_csv(initial_df, DB_FILE)
+    return normalize_database(safe_read_csv(DB_FILE, COLUMNS))
+
+
+def backup_database():
+    if not os.path.exists(DB_FILE):
+        return None
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    backup_path = os.path.join(BACKUP_DIR, f"database_{timestamp}.csv")
+    shutil.copy2(DB_FILE, backup_path)
+
+    backups = sorted(
+        [f for f in os.listdir(BACKUP_DIR) if f.startswith("database_") and f.endswith(".csv")],
+        reverse=True,
+    )
+    for old_file in backups[MAX_BACKUPS:]:
+        try:
+            os.remove(os.path.join(BACKUP_DIR, old_file))
+        except OSError:
+            pass
+    return backup_path
+
+
+def save_database(df, create_backup=True):
+    clean_df = normalize_database(df)
+    if create_backup and os.path.exists(DB_FILE):
+        backup_database()
+    atomic_write_csv(clean_df, DB_FILE)
+
+
+def load_companies():
+    df = safe_read_csv(COMPANY_FILE, ["公司名稱"])
+    names = [str(x).strip() for x in df["公司名稱"].tolist() if str(x).strip()]
+    return sorted(set(names))
+
+
+def save_company_name(name):
+    name = str(name).strip()
+    if not name:
+        return
+    names = set(load_companies())
+    if name not in names:
+        names.add(name)
+        atomic_write_csv(pd.DataFrame({"公司名稱": sorted(names)}), COMPANY_FILE)
+
+
+def money(value):
+    return f"${int(value):,}"
+
+
+# ------------------------- 頁面樣式 -------------------------
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
+    [data-testid="stMetricValue"] {font-size: 1.65rem;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+st.title("自動化成本估價系統")
+st.caption("材料成本估價｜CSV 資料庫｜Excel 匯出")
+
+df_database = load_database()
+
+# ------------------------- 側邊欄資料庫維護 -------------------------
+st.sidebar.title("資料庫管理")
+db_option = st.sidebar.radio(
+    "管理功能",
+    ["查看／編輯資料庫", "新增品項", "匯入更新", "備份與還原"],
+)
+
+if db_option == "查看／編輯資料庫":
+    st.sidebar.subheader(f"目前共 {len(df_database)} 筆品項")
+    edited_db = st.sidebar.data_editor(
+        df_database,
+        key="db_editor",
+        num_rows="dynamic",
+        use_container_width=True,
+        column_config={
+            "單價": st.column_config.NumberColumn("單價", min_value=0, step=1, format="%d"),
+        },
+    )
+    if st.sidebar.button("儲存資料庫修改", type="primary", use_container_width=True):
+        cleaned = normalize_database(edited_db)
+        duplicates = cleaned[cleaned["物品編號"].ne("") & cleaned["物品編號"].duplicated(keep=False)]
+        if not duplicates.empty:
+            st.sidebar.error("物品編號有重複，請先修正後再儲存。")
+        else:
+            save_database(cleaned)
+            st.sidebar.success("資料庫已備份並儲存。")
+            st.rerun()
+
+elif db_option == "新增品項":
+    st.sidebar.subheader("新增材料")
+    with st.sidebar.form("add_item_form", clear_on_submit=True):
+        code = st.text_input("物品編號")
+        name = st.text_input("品名")
+        category = st.text_input("類別／品牌")
+        unit = st.text_input("單位", value="只")
+        price = st.number_input("標準單價（NT$）", min_value=0, value=0, step=1)
+        supplier = st.text_input("主要供應商")
+        submitted = st.form_submit_button("新增品項", type="primary", use_container_width=True)
+
+    if submitted:
+        if not name.strip():
+            st.sidebar.error("品名為必填欄位。")
+        elif code.strip() and (df_database["物品編號"] == code.strip()).any():
+            st.sidebar.error("此物品編號已存在，請確認是否重複。")
+        else:
+            new_row = pd.DataFrame([{
+                "物品編號": code.strip(),
+                "品名": name.strip(),
+                "類別": category.strip(),
+                "單位": unit.strip() or "只",
+                "單價": int(price),
+                "主要供應商": supplier.strip(),
+            }])
+            save_database(pd.concat([df_database, new_row], ignore_index=True))
+            st.sidebar.success(f"已新增：{name.strip()}")
+            st.rerun()
+
+elif db_option == "匯入更新":
+    st.sidebar.subheader("匯入 CSV／Excel")
+    st.sidebar.caption("檔案必須包含：" + "、".join(COLUMNS))
+    uploaded_file = st.sidebar.file_uploader("選擇檔案", type=["csv", "xlsx"])
+    import_mode = st.sidebar.radio("匯入方式", ["合併更新（依品名）", "整份覆蓋"])
+
+    if uploaded_file is not None:
+        try:
+            if uploaded_file.name.lower().endswith(".csv"):
+                try:
+                    imported = pd.read_csv(uploaded_file, encoding="utf-8-sig", dtype=str)
+                except UnicodeDecodeError:
+                    uploaded_file.seek(0)
+                    imported = pd.read_csv(uploaded_file, encoding="cp950", dtype=str)
+            else:
+                imported = pd.read_excel(uploaded_file, dtype=str)
+
+            missing = [col for col in COLUMNS if col not in imported.columns]
+            if missing:
+                st.sidebar.error("缺少欄位：" + "、".join(missing))
+            else:
+                imported = normalize_database(imported[COLUMNS])
+                imported = imported[imported["品名"].ne("")]
+                st.sidebar.write(f"讀取到 {len(imported)} 筆有效資料。")
+                if st.sidebar.button("確認匯入資料庫", type="primary", use_container_width=True):
+                    if import_mode == "整份覆蓋":
+                        final_df = imported
+                    else:
+                        base = df_database.copy()
+                        for _, row in imported.iterrows():
+                            matches = base.index[base["品名"] == row["品名"]].tolist()
+                            if matches:
+                                base.loc[matches, COLUMNS] = row[COLUMNS].values
+                            else:
+                                base = pd.concat([base, pd.DataFrame([row])], ignore_index=True)
+                        final_df = base
+                    duplicate_codes = final_df[
+                        final_df["物品編號"].ne("") & final_df["物品編號"].duplicated(keep=False)
+                    ]
+                    if not duplicate_codes.empty:
+                        st.sidebar.error("匯入後物品編號重複，請修正來源檔再匯入。")
+                    else:
+                        save_database(final_df)
+                        st.sidebar.success(f"匯入完成，共 {len(final_df)} 筆資料。")
+                        st.rerun()
+        except Exception as exc:
+            st.sidebar.error(f"讀取或匯入失敗：{exc}")
+
+elif db_option == "備份與還原":
+    st.sidebar.subheader("備份管理")
+    if st.sidebar.button("立即建立手動備份", use_container_width=True):
+        path = backup_database()
+        if path:
+            st.sidebar.success(f"備份完成：{os.path.basename(path)}")
+        else:
+            st.sidebar.info("目前資料庫尚不存在，無需備份。")
+
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    backup_files = sorted(
+        [f for f in os.listdir(BACKUP_DIR) if f.startswith("database_") and f.endswith(".csv")],
+        reverse=True,
+    )
+    if backup_files:
+        selected_backup = st.sidebar.selectbox("選擇備份檔", backup_files)
+        confirm_restore = st.
