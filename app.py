@@ -15,7 +15,6 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 # ============================================================
 
 st.set_page_config(page_title="成本估價系統", layout="wide")
-st.markdown('<div translate="no">', unsafe_allow_html=True)
 
 DB_FILE = "database.csv"
 COMPANY_FILE = "companies.csv"
@@ -158,26 +157,6 @@ def money(value):
     return f"${int(value):,}"
 
 
-def render_floating_radio(trigger_label, menu_title, options_list, state_key, radio_key, default_value=None):
-    """渲染編號下拉選單，並在手機版最佳化觸控高度與字體。"""
-    if not options_list:
-        return ""
-
-    fallback = default_value if default_value in options_list else options_list[0]
-    if state_key not in st.session_state or st.session_state[state_key] not in options_list:
-        st.session_state[state_key] = fallback
-
-    current_idx = options_list.index(st.session_state[state_key])
-    picked = st.selectbox(
-        trigger_label,
-        options=options_list,
-        index=current_idx,
-        key=radio_key,
-    )
-    st.session_state[state_key] = picked
-    return picked
-
-
 # ------------------------- 頁面樣式 -------------------------
 st.markdown(
     """
@@ -260,12 +239,7 @@ elif db_option == "匯入更新":
     st.sidebar.subheader("匯入 CSV／Excel")
     st.sidebar.caption("檔案必須包含：" + "、".join(COLUMNS))
     uploaded_file = st.sidebar.file_uploader("選擇檔案", type=["csv", "xlsx"])
-    import_mode_map = {
-        "01. 合併更新（依品名）": "合併更新（依品名）",
-        "02. 整份覆蓋": "整份覆蓋",
-    }
-    selected_import_label = st.sidebar.radio("匯入方式", list(import_mode_map.keys()))
-    import_mode = import_mode_map[selected_import_label]
+    import_mode = st.sidebar.radio("匯入方式", ["合併更新（依品名）", "整份覆蓋"])
 
     if uploaded_file is not None:
         try:
@@ -316,117 +290,4 @@ elif db_option == "備份與還原":
         if path:
             st.sidebar.success(f"備份完成：{os.path.basename(path)}")
         else:
-            st.sidebar.info("目前資料庫尚不存在，無需備份。")
-
-    os.makedirs(BACKUP_DIR, exist_ok=True)
-    backup_files = sorted(
-        [f for f in os.listdir(BACKUP_DIR) if f.startswith("database_") and f.endswith(".csv")],
-        reverse=True,
-    )
-    if backup_files:
-        backup_map = {f"{idx:02d}. {fname}": fname for idx, fname in enumerate(backup_files, start=1)}
-        selected_backup_label = st.sidebar.selectbox("選擇備份檔", list(backup_map.keys()))
-        selected_backup = backup_map[selected_backup_label]
-        confirm_restore = st.sidebar.checkbox("我確認要以此備份取代目前資料庫")
-        if st.sidebar.button("還原選定備份", disabled=not confirm_restore, type="primary", use_container_width=True):
-            backup_database()
-            shutil.copy2(os.path.join(BACKUP_DIR, selected_backup), DB_FILE)
-            st.sidebar.success(f"已還原：{selected_backup}")
-            st.rerun()
-    else:
-        st.sidebar.info("目前沒有備份紀錄。")
-
-# ------------------------- 報價單主畫面 -------------------------
-st.header("報價估價單製作")
-
-if "cart" not in st.session_state:
-    st.session_state.cart = []
-if "selected_items" not in st.session_state:
-    st.session_state.selected_items = []
-
-companies = load_companies()
-company_map = {"00. 手動輸入新客戶": ""}
-for idx, comp in enumerate(companies, start=1):
-    company_map[f"{idx:02d}. {comp}"] = comp
-company_labels = list(company_map.keys())
-
-company_col1, company_col2 = st.columns([1, 2])
-with company_col1:
-    picked_company_label = render_floating_radio(
-        trigger_label="歷史公司快速帶入",
-        menu_title="請選擇歷史公司",
-        options=company_labels,
-        state_key="selected_company_label_state",
-        radio_key="company_selector",
-        default_value="00. 手動輸入新客戶",
-    )
-    selected_company = company_map.get(picked_company_label, "")
-with company_col2:
-    if "company_name" not in st.session_state:
-        st.session_state.company_name = selected_company
-    elif selected_company != st.session_state.get("last_selected_company", ""):
-        st.session_state.company_name = selected_company
-    st.session_state.last_selected_company = selected_company
-    company_name = st.text_input("客戶／公司名稱", key="company_name")
-
-st.divider()
-st.subheader("1. 搜尋並加入報價項目")
-
-categories = sorted([x for x in df_database["類別"].dropna().astype(str).str.strip().unique() if x])
-cat_map = {"00. 全部類別": "全部類別"}
-for idx, cat in enumerate(categories, start=1):
-    cat_map[f"{idx:02d}. {cat}"] = cat
-cat_labels = list(cat_map.keys())
-
-filter_col1, filter_col2 = st.columns([1, 2])
-with filter_col1:
-    picked_cat_label = render_floating_radio(
-        trigger_label="依類別篩選",
-        menu_title="請選擇類別",
-        options=cat_labels,
-        state_key="selected_cat_label_state",
-        radio_key="category_selector",
-        default_value="00. 全部類別",
-    )
-    selected_category = cat_map.get(picked_cat_label, "全部類別")
-with filter_col2:
-    keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
-
-filtered = df_database.copy()
-if selected_category != "全部類別":
-    filtered = filtered[filtered["類別"] == selected_category]
-if keyword.strip():
-    key = keyword.strip().casefold()
-    search_columns = ["物品編號", "品名", "類別", "主要供應商"]
-    mask = pd.Series(False, index=filtered.index)
-    for col in search_columns:
-        mask |= filtered[col].astype(str).str.casefold().str.contains(key, na=False, regex=False)
-    filtered = filtered[mask]
-
-sorted_filtered = filtered.sort_values("品名").drop_duplicates(subset=["品名"]).reset_index(drop=True)
-item_label_map = {
-    f"{idx + 1:02d}. {row['品名']}": row["品名"]
-    for idx, row in sorted_filtered.iterrows()
-}
-
-st.multiselect(
-    "勾選要加入的材料（可多選）",
-    options=list(item_label_map.keys()),
-    key="selected_items",
-    placeholder="輸入編號或關鍵字搜尋材料",
-)
-
-
-def add_selected_items():
-    selected_labels = st.session_state.get("selected_items", [])
-    if not selected_labels:
-        st.session_state.notice = ("warning", "請先選擇至少一個品項。")
-        return
-
-    existing = {item["品名"] for item in st.session_state.cart}
-    added, skipped = 0, 0
-    for label in selected_labels:
-        item_name = item_label_map.get(label, label)
-        if item_name in existing:
-            skipped += 1
-            continue
+            st.sidebar.info("目前
