@@ -426,8 +426,4 @@ option_map = {
     for idx, row in sorted_df.iterrows()
 }
 
-st.multiselect(
-    "請勾選或搜尋要新增的品名（可多選）：",
-    options=list(option_map.keys()),
-    key="selected_items_key",
-)
+
