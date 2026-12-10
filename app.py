@@ -502,10 +502,40 @@ def material_picker_dialog():
                 str(row["品名"]): f"{str(row['物品編號'])}｜{str(row['品名'])}"
                 for _, row in all_rows.iterrows()
             }
-            st.session_state.selected_items = [
-                full_label_map[name] for name in st.session_state.modal_selected_names
-                if name in full_label_map
-            ]
+            # 確認選取後直接加入報價單，不再顯示第二個「加入選取項目」按鈕。
+            existing = {item["品名"] for item in st.session_state.cart}
+            added, skipped = 0, 0
+            for item_name in st.session_state.modal_selected_names:
+                if item_name in existing:
+                    skipped += 1
+                    continue
+                matches = df_database[df_database["品名"] == item_name]
+                if matches.empty:
+                    continue
+                match = matches.iloc[0]
+                price = int(match["單價"])
+                st.session_state.cart.append({
+                    "物品編號": match["物品編號"],
+                    "品名": match["品名"],
+                    "類別": match["類別"],
+                    "單位": match["單位"],
+                    "數量": 1,
+                    "單價 (NT$)": price,
+                    "小計 (NT$)": price,
+                    "備註": "",
+                })
+                existing.add(item_name)
+                added += 1
+
+            st.session_state.cart.sort(key=lambda x: x["品名"])
+            if company_name.strip():
+                save_company_name(company_name.strip())
+            st.session_state.notice = (
+                "success",
+                f"已直接帶入 {added} 筆材料" + (f"，略過 {skipped} 筆重複品項。" if skipped else "。"),
+            )
+            st.session_state.modal_selected_names = []
+            st.session_state.selected_items = []
             st.session_state.show_material_dialog = False
             st.rerun()
 
@@ -518,49 +548,6 @@ st.button(
 )
 if st.session_state.show_material_dialog:
     material_picker_dialog()
-
-# 將彈出視窗選取的材料標籤轉成品名，供加入報價單使用。
-
-
-def add_selected_items():
-    selected_labels = st.session_state.get("selected_items", [])
-    if not selected_labels:
-        st.session_state.notice = ("warning", "請先選擇至少一個品項。")
-        return
-
-    existing = {item["品名"] for item in st.session_state.cart}
-    added, skipped = 0, 0
-    for label in selected_labels:
-        item_name = label.split("｜", 1)[-1] if "｜" in label else item_label_map.get(label, label)
-        if item_name in existing:
-            skipped += 1
-            continue
-        match = df_database[df_database["品名"] == item_name].iloc[0]
-        price = int(match["單價"])
-        st.session_state.cart.append({
-            "物品編號": match["物品編號"],
-            "品名": match["品名"],
-            "類別": match["類別"],
-            "單位": match["單位"],
-            "數量": 1,
-            "單價 (NT$)": price,
-            "小計 (NT$)": price,
-            "備註": "",
-        })
-        existing.add(item_name)
-        added += 1
-
-    st.session_state.cart.sort(key=lambda x: x["品名"])
-    st.session_state.selected_items = []
-    st.session_state.notice = (
-        "success",
-        f"已新增 {added} 筆材料" + (f"，略過 {skipped} 筆重複品項。" if skipped else "。"),
-    )
-    if company_name.strip():
-        save_company_name(company_name.strip())
-
-
-st.button("＋ 加入選取項目", on_click=add_selected_items, type="primary")
 
 if st.session_state.get("notice"):
     notice_type, notice_text = st.session_state.notice
