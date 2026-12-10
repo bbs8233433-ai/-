@@ -1,13 +1,3 @@
-已移除原本的 `floating_select` 雙元件同步寫法，改為：
-
-* **網頁版（桌機）**：取消原本的下拉式選單，改用單選按鈕清單（`st.radio`）搭配編號顯示，操作上不用再展開下拉選單。
-* **手機版（寬度 `<= 768px`）**：保留 `st.popover` 彈出式面板搭配單選按鈕清單，點選按鈕後以浮動視窗呈現選項。
-
----
-
-### 更新後的完整程式碼（`app.py`）
-
-```python
 import os
 import shutil
 import tempfile
