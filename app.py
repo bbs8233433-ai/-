@@ -382,21 +382,13 @@ with company_col2:
 st.divider()
 st.subheader("1. 搜尋並加入報價項目")
 
-categories = sorted([x for x in df_database["類別"].dropna().astype(str).str.strip().unique() if x])
-cat_map = {"00. 全部類別": "全部類別"}
-for idx, cat in enumerate(categories, start=1):
-    cat_map[f"{idx:02d}. {cat}"] = cat
-
-filter_col1, filter_col2 = st.columns([1, 2])
-with filter_col1:
-    picked_cat_label = st.selectbox("依類別篩選", list(cat_map.keys()))
-    selected_category = cat_map.get(picked_cat_label, "全部類別")
-with filter_col2:
-    keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
+# 主畫面只保留關鍵字搜尋，不再顯示類別下拉選單。
+keyword = st.text_input(
+    "搜尋品名、編號、類別或供應商",
+    placeholder="例如：士林、和泉、PLC、三雨",
+)
 
 filtered = df_database.copy()
-if selected_category != "全部類別":
-    filtered = filtered[filtered["類別"] == selected_category]
 if keyword.strip():
     key = keyword.strip().casefold()
     search_columns = ["物品編號", "品名", "類別", "主要供應商"]
@@ -430,18 +422,11 @@ def open_material_dialog():
 @st.dialog("選擇報價材料", width="large")
 def material_picker_dialog():
     st.caption("勾選需要的材料，可搜尋、篩選及一次全選。")
-    dialog_category_labels = list(cat_map.keys())
-    dialog_category_label = st.selectbox(
-        "依類別篩選", dialog_category_labels, key="dialog_category"
-    )
-    dialog_category = cat_map.get(dialog_category_label, "全部類別")
     dialog_keyword = st.text_input(
-        "搜尋材料", placeholder="輸入品名、編號或供應商", key="dialog_keyword"
+        "搜尋材料", placeholder="輸入品名、編號、類別或供應商", key="dialog_keyword"
     )
 
     choices = df_database.copy()
-    if dialog_category != "全部類別":
-        choices = choices[choices["類別"] == dialog_category]
     if dialog_keyword.strip():
         term = dialog_keyword.strip().casefold()
         search_cols = ["物品編號", "品名", "類別", "主要供應商"]
