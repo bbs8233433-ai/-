@@ -157,129 +157,60 @@ def money(value):
     return f"${int(value):,}"
 
 
-def mobile_only_selector(label, menu_title, options, key_prefix):
-    """網頁版（> 768px）顯示單選清單；手機版（<= 768px）顯示彈出式浮動單選視窗。"""
-    if not options:
-        return ""
-
-    state_key = f"{key_prefix}_val"
-    if state_key not in st.session_state or st.session_state[state_key] not in options:
-        st.session_state[state_key] = options[0]
-
-    idx = options.index(st.session_state[state_key])
-
-    st.markdown('<div class="web-radio-list">', unsafe_allow_html=True)
-    web_choice = st.radio(
-        label,
-        options,
-        index=idx,
-        key=f"{key_prefix}_web",
-    )
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    st.markdown('<div class="mobile-only-popover">', unsafe_allow_html=True)
-    st.caption(label)
-    with st.popover(st.session_state[state_key]):
-        st.markdown(
-            f"<div style='padding:12px 16px;color:#e5e5ea;font-weight:700;font-size:1rem;border-bottom:1px solid #68686e;'>{menu_title}</div>",
-            unsafe_allow_html=True,
-        )
-        mobile_choice = st.radio(
-            menu_title,
-            options,
-            index=idx,
-            key=f"{key_prefix}_mob",
-            label_visibility="collapsed",
-        )
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    if mobile_choice != st.session_state[state_key]:
-        st.session_state[state_key] = mobile_choice
-    elif web_choice != st.session_state[state_key]:
-        st.session_state[state_key] = web_choice
-
-    return st.session_state[state_key]
-
-
 # ------------------------- 頁面樣式 -------------------------
 st.markdown(
     """
     <style>
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
-
-    .web-radio-list {
-        display: block;
-        max-height: 210px;
-        overflow-y: auto;
-        border: 1px solid rgba(150, 150, 160, 0.35);
-        border-radius: 10px;
-        padding: 8px 12px;
+    div[data-testid="stDialog"] {width: min(94vw, 760px) !important;}
+    div[data-testid="stDialog"] button {min-height: 44px;}
+    @media (max-width: 768px) {
+        div[data-testid="stDialog"] {width: 96vw !important;}
+        div[data-testid="stDialog"] [data-testid="stVerticalBlock"] {gap: 0.65rem;}
+        div[data-testid="stDialog"] label {font-size: 1rem;}
     }
-    .mobile-only-popover {display: none;}
+
+    /* 下拉選單浮層：桌機與手機共用 */
+    div[data-baseweb="popover"] {
+        z-index: 2147483000 !important;
+        border-radius: 12px !important;
+        border: 1px solid rgba(160, 160, 160, 0.45) !important;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+        max-width: calc(100vw - 24px) !important;
+    }
+    div[data-baseweb="popover"] [data-baseweb="menu"],
+    div[data-baseweb="menu"] {
+        max-height: 45vh !important;
+        overflow-y: auto !important;
+        overscroll-behavior: contain !important;
+        -webkit-overflow-scrolling: touch !important;
+    }
+    div[data-baseweb="popover"] [role="option"] {
+        min-height: 44px !important;
+        padding-top: 10px !important;
+        padding-bottom: 10px !important;
+        line-height: 1.4 !important;
+    }
 
     @media (max-width: 768px) {
         .block-container {
             padding: 0.8rem 0.7rem 1.5rem 0.7rem;
         }
-        .web-radio-list {display: none;}
-        .mobile-only-popover {display: block;}
-
-        .mobile-only-popover button {
-            width: 100% !important;
-            justify-content: space-between !important;
-            min-height: 48px !important;
-            font-size: 1.05rem !important;
-            font-weight: 600 !important;
-        }
-
+        div[data-testid="stSelectbox"] > div > div,
         div[data-testid="stMultiSelect"] > div > div {
             min-height: 48px;
             font-size: 1.05rem;
         }
-
-        /* 手機彈出式單選視窗樣式（深灰底＋右側圓形單選鈕） */
-        div[data-testid="stPopover"] > div,
-        div[data-baseweb="popover"] > div {
-            background: #4b4b50 !important;
-            border: 1px solid #68686e !important;
-            border-radius: 18px !important;
-            padding: 0 !important;
-            max-height: 65vh !important;
-            overflow-y: auto !important;
-            width: min(92vw, 420px) !important;
-            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5) !important;
+        /* 手機選單維持浮層，不擠開下方頁面內容 */
+        div[data-baseweb="popover"] {
+            z-index: 2147483000 !important;
+            width: auto !important;
+            max-width: calc(100vw - 24px) !important;
         }
-        div[data-testid="stPopover"] div[data-testid="stRadio"] > label {
-            display: none !important;
-        }
-        div[data-testid="stPopover"] div[data-testid="stRadio"] div[role="radiogroup"] {
-            gap: 0 !important;
-            width: 100% !important;
-        }
-        div[data-testid="stPopover"] div[data-testid="stRadio"] label {
-            display: flex !important;
-            flex-direction: row-reverse !important;
-            justify-content: space-between !important;
-            align-items: center !important;
-            width: 100% !important;
-            padding: 15px 16px !important;
-            margin: 0 !important;
-            min-height: 58px !important;
-            border-bottom: 1px solid #68686e !important;
-            color: #ffffff !important;
-            font-size: 1.05rem !important;
-            font-weight: 700 !important;
-        }
-        div[data-testid="stPopover"] div[data-testid="stRadio"] label:last-child {
-            border-bottom: 0 !important;
-        }
-        div[data-testid="stPopover"] div[data-testid="stRadio"] label p {
-            color: #ffffff !important;
-            margin: 0 !important;
-        }
-        div[data-testid="stPopover"] div[data-testid="stRadio"] input {
-            accent-color: #3985ff !important;
+        div[data-baseweb="popover"] [role="option"] {
+            min-height: 48px !important;
+            font-size: 1rem !important;
         }
     }
     </style>
@@ -412,7 +343,7 @@ elif db_option == "備份與還原":
     )
     if backup_files:
         backup_map = {f"{idx:02d}. {fname}": fname for idx, fname in enumerate(backup_files, start=1)}
-        selected_backup_label = st.sidebar.radio("選擇備份檔", list(backup_map.keys()))
+        selected_backup_label = st.sidebar.selectbox("選擇備份檔", list(backup_map.keys()))
         selected_backup = backup_map[selected_backup_label]
         confirm_restore = st.sidebar.checkbox("我確認要以此備份取代目前資料庫")
         if st.sidebar.button("還原選定備份", disabled=not confirm_restore, type="primary", use_container_width=True):
@@ -438,12 +369,7 @@ for idx, comp in enumerate(companies, start=1):
 
 company_col1, company_col2 = st.columns([1, 2])
 with company_col1:
-    picked_company_label = mobile_only_selector(
-        label="歷史公司快速帶入",
-        menu_title="請選擇歷史公司",
-        options=list(company_map.keys()),
-        key_prefix="company_pick",
-    )
+    picked_company_label = st.selectbox("歷史公司快速帶入", list(company_map.keys()))
     selected_company = company_map.get(picked_company_label, "")
 with company_col2:
     if "company_name" not in st.session_state:
@@ -463,12 +389,7 @@ for idx, cat in enumerate(categories, start=1):
 
 filter_col1, filter_col2 = st.columns([1, 2])
 with filter_col1:
-    picked_cat_label = mobile_only_selector(
-        label="依類別篩選",
-        menu_title="請選擇類別",
-        options=list(cat_map.keys()),
-        key_prefix="cat_pick",
-    )
+    picked_cat_label = st.selectbox("依類別篩選", list(cat_map.keys()))
     selected_category = cat_map.get(picked_cat_label, "全部類別")
 with filter_col2:
     keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
@@ -490,12 +411,115 @@ item_label_map = {
     for idx, row in sorted_filtered.iterrows()
 }
 
-st.multiselect(
-    "勾選要加入的材料（可多選）",
-    options=list(item_label_map.keys()),
-    key="selected_items",
-    placeholder="輸入編號或關鍵字搜尋材料",
+# 使用真正的 Dialog 彈出視窗選擇材料，手機與電腦皆適用。
+if "modal_selected_names" not in st.session_state:
+    st.session_state.modal_selected_names = []
+if "show_material_dialog" not in st.session_state:
+    st.session_state.show_material_dialog = False
+
+
+def open_material_dialog():
+    st.session_state.modal_selected_names = [
+        item_label_map[label]
+        for label in st.session_state.get("selected_items", [])
+        if label in item_label_map
+    ]
+    st.session_state.show_material_dialog = True
+
+
+@st.dialog("選擇報價材料", width="large")
+def material_picker_dialog():
+    st.caption("勾選需要的材料，可搜尋、篩選及一次全選。")
+    dialog_category_labels = list(cat_map.keys())
+    dialog_category_label = st.selectbox(
+        "依類別篩選", dialog_category_labels, key="dialog_category"
+    )
+    dialog_category = cat_map.get(dialog_category_label, "全部類別")
+    dialog_keyword = st.text_input(
+        "搜尋材料", placeholder="輸入品名、編號或供應商", key="dialog_keyword"
+    )
+
+    choices = df_database.copy()
+    if dialog_category != "全部類別":
+        choices = choices[choices["類別"] == dialog_category]
+    if dialog_keyword.strip():
+        term = dialog_keyword.strip().casefold()
+        search_cols = ["物品編號", "品名", "類別", "主要供應商"]
+        found = pd.Series(False, index=choices.index)
+        for col in search_cols:
+            found |= choices[col].astype(str).str.casefold().str.contains(
+                term, na=False, regex=False
+            )
+        choices = choices[found]
+
+    choices = choices.sort_values("品名").drop_duplicates("品名")
+    names = choices["品名"].astype(str).tolist()
+    selected = set(st.session_state.modal_selected_names)
+
+    all_col, clear_col = st.columns(2)
+    def checkbox_key(row):
+        return f"material_dialog_{str(row['物品編號'])}_{str(row['品名'])}"
+
+    with all_col:
+        if st.button("全選目前結果", use_container_width=True):
+            selected.update(names)
+            for _, row in choices.iterrows():
+                st.session_state[checkbox_key(row)] = True
+    with clear_col:
+        if st.button("清除選取", use_container_width=True):
+            selected.clear()
+            for _, row in choices.iterrows():
+                st.session_state[checkbox_key(row)] = False
+
+    st.caption(f"搜尋結果 {len(names)} 項｜已選擇 {len(selected)} 項")
+    with st.container(height=360, border=True):
+        for _, row in choices.iterrows():
+            name = str(row["品名"])
+            code = str(row["物品編號"])
+            label = f"{code}｜{name}" if code else name
+            checked = st.checkbox(
+                label,
+                value=name in selected,
+                key=checkbox_key(row),
+            )
+            if checked:
+                selected.add(name)
+            else:
+                selected.discard(name)
+
+    st.session_state.modal_selected_names = sorted(selected)
+    st.markdown(f"**已選擇：{len(selected)} 項**")
+    cancel_col, confirm_col = st.columns(2)
+    with cancel_col:
+        if st.button("取消", use_container_width=True):
+            st.session_state.show_material_dialog = False
+            st.rerun()
+    with confirm_col:
+        if st.button("確認選取", type="primary", use_container_width=True):
+            # 以完整資料庫建立標籤，避免搜尋結果篩選後遺失已選項目。
+            all_rows = df_database.sort_values("品名").drop_duplicates("品名")
+            full_label_map = {
+                str(row["品名"]): f"{str(row['物品編號'])}｜{str(row['品名'])}"
+                for _, row in all_rows.iterrows()
+            }
+            st.session_state.selected_items = [
+                full_label_map[name] for name in st.session_state.modal_selected_names
+                if name in full_label_map
+            ]
+            st.session_state.show_material_dialog = False
+            st.rerun()
+
+
+st.button(
+    "＋ 開啟材料選擇視窗",
+    on_click=open_material_dialog,
+    type="primary",
+    use_container_width=True,
 )
+if st.session_state.show_material_dialog:
+    material_picker_dialog()
+
+# 將彈出視窗選取的材料標籤轉成品名，供加入報價單使用。
 
 
 def add_selected_items():
@@ -507,7 +531,7 @@ def add_selected_items():
     existing = {item["品名"] for item in st.session_state.cart}
     added, skipped = 0, 0
     for label in selected_labels:
-        item_name = item_label_map.get(label, label)
+        item_name = label.split("｜", 1)[-1] if "｜" in label else item_label_map.get(label, label)
         if item_name in existing:
             skipped += 1
             continue
@@ -557,12 +581,7 @@ if st.session_state.cart:
         }
         adj_col1, adj_col2, adj_col3 = st.columns([1.4, 1.5, 1])
         with adj_col1:
-            picked_adj_label = mobile_only_selector(
-                label="調整方式",
-                menu_title="請選擇調整方式",
-                options=list(adj_mode_map.keys()),
-                key_prefix="adj_pick",
-            )
+            picked_adj_label = st.selectbox("調整方式", list(adj_mode_map.keys()))
             adjust_mode = adj_mode_map.get(picked_adj_label, "依百分比調整（%）")
         with adj_col2:
             if adjust_mode == "依百分比調整（%）":
