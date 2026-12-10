@@ -700,5 +700,3 @@ with st.expander("系統資訊與資料檔位置"):
     st.write(f"客戶名稱資料：`{os.path.abspath(COMPANY_FILE)}`")
     st.write(f"備份資料夾：`{os.path.abspath(BACKUP_DIR)}`")
     st.caption("請定期將 database.csv、companies.csv 與 backups 資料夾複製到其他位置備份。")
-
-```
