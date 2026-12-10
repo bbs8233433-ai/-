@@ -1,3 +1,13 @@
+已移除原本的 `floating_select` 雙元件同步寫法，改為：
+
+* **網頁版（桌機）**：取消原本的下拉式選單，改用單選按鈕清單（`st.radio`）搭配編號顯示，操作上不用再展開下拉選單。
+* **手機版（寬度 `<= 768px`）**：保留 `st.popover` 彈出式面板搭配單選按鈕清單，點選按鈕後以浮動視窗呈現選項。
+
+---
+
+### 更新後的完整程式碼（`app.py`）
+
+```python
 import os
 import shutil
 import tempfile
@@ -157,6 +167,50 @@ def money(value):
     return f"${int(value):,}"
 
 
+def mobile_only_selector(label, menu_title, options, key_prefix):
+    """網頁版（> 768px）顯示單選清單；手機版（<= 768px）顯示彈出式浮動單選視窗。"""
+    if not options:
+        return ""
+
+    state_key = f"{key_prefix}_val"
+    if state_key not in st.session_state or st.session_state[state_key] not in options:
+        st.session_state[state_key] = options[0]
+
+    idx = options.index(st.session_state[state_key])
+
+    st.markdown('<div class="web-radio-list">', unsafe_allow_html=True)
+    web_choice = st.radio(
+        label,
+        options,
+        index=idx,
+        key=f"{key_prefix}_web",
+    )
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    st.markdown('<div class="mobile-only-popover">', unsafe_allow_html=True)
+    st.caption(label)
+    with st.popover(st.session_state[state_key]):
+        st.markdown(
+            f"<div style='padding:12px 16px;color:#e5e5ea;font-weight:700;font-size:1rem;border-bottom:1px solid #68686e;'>{menu_title}</div>",
+            unsafe_allow_html=True,
+        )
+        mobile_choice = st.radio(
+            menu_title,
+            options,
+            index=idx,
+            key=f"{key_prefix}_mob",
+            label_visibility="collapsed",
+        )
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    if mobile_choice != st.session_state[state_key]:
+        st.session_state[state_key] = mobile_choice
+    elif web_choice != st.session_state[state_key]:
+        st.session_state[state_key] = web_choice
+
+    return st.session_state[state_key]
+
+
 # ------------------------- 頁面樣式 -------------------------
 st.markdown(
     """
@@ -164,46 +218,78 @@ st.markdown(
     .block-container {padding-top: 1.5rem; padding-bottom: 2rem;}
     [data-testid="stMetricValue"] {font-size: 1.65rem;}
 
-    /* 下拉選單浮層：桌機與手機共用 */
-    div[data-baseweb="popover"] {
-        z-index: 2147483000 !important;
-        border-radius: 12px !important;
-        border: 1px solid rgba(160, 160, 160, 0.45) !important;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
-        max-width: calc(100vw - 24px) !important;
+    .web-radio-list {
+        display: block;
+        max-height: 210px;
+        overflow-y: auto;
+        border: 1px solid rgba(150, 150, 160, 0.35);
+        border-radius: 10px;
+        padding: 8px 12px;
     }
-    div[data-baseweb="popover"] [data-baseweb="menu"],
-    div[data-baseweb="menu"] {
-        max-height: 45vh !important;
-        overflow-y: auto !important;
-        overscroll-behavior: contain !important;
-        -webkit-overflow-scrolling: touch !important;
-    }
-    div[data-baseweb="popover"] [role="option"] {
-        min-height: 44px !important;
-        padding-top: 10px !important;
-        padding-bottom: 10px !important;
-        line-height: 1.4 !important;
-    }
+    .mobile-only-popover {display: none;}
 
     @media (max-width: 768px) {
         .block-container {
             padding: 0.8rem 0.7rem 1.5rem 0.7rem;
         }
-        div[data-testid="stSelectbox"] > div > div,
+        .web-radio-list {display: none;}
+        .mobile-only-popover {display: block;}
+
+        .mobile-only-popover button {
+            width: 100% !important;
+            justify-content: space-between !important;
+            min-height: 48px !important;
+            font-size: 1.05rem !important;
+            font-weight: 600 !important;
+        }
+
         div[data-testid="stMultiSelect"] > div > div {
             min-height: 48px;
             font-size: 1.05rem;
         }
-        /* 手機選單維持浮層，不擠開下方頁面內容 */
-        div[data-baseweb="popover"] {
-            z-index: 2147483000 !important;
-            width: auto !important;
-            max-width: calc(100vw - 24px) !important;
+
+        /* 手機彈出式單選視窗樣式（深灰底＋右側圓形單選鈕） */
+        div[data-testid="stPopover"] > div,
+        div[data-baseweb="popover"] > div {
+            background: #4b4b50 !important;
+            border: 1px solid #68686e !important;
+            border-radius: 18px !important;
+            padding: 0 !important;
+            max-height: 65vh !important;
+            overflow-y: auto !important;
+            width: min(92vw, 420px) !important;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5) !important;
         }
-        div[data-baseweb="popover"] [role="option"] {
-            min-height: 48px !important;
-            font-size: 1rem !important;
+        div[data-testid="stPopover"] div[data-testid="stRadio"] > label {
+            display: none !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] div[role="radiogroup"] {
+            gap: 0 !important;
+            width: 100% !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] label {
+            display: flex !important;
+            flex-direction: row-reverse !important;
+            justify-content: space-between !important;
+            align-items: center !important;
+            width: 100% !important;
+            padding: 15px 16px !important;
+            margin: 0 !important;
+            min-height: 58px !important;
+            border-bottom: 1px solid #68686e !important;
+            color: #ffffff !important;
+            font-size: 1.05rem !important;
+            font-weight: 700 !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] label:last-child {
+            border-bottom: 0 !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] label p {
+            color: #ffffff !important;
+            margin: 0 !important;
+        }
+        div[data-testid="stPopover"] div[data-testid="stRadio"] input {
+            accent-color: #3985ff !important;
         }
     }
     </style>
@@ -336,7 +422,7 @@ elif db_option == "備份與還原":
     )
     if backup_files:
         backup_map = {f"{idx:02d}. {fname}": fname for idx, fname in enumerate(backup_files, start=1)}
-        selected_backup_label = st.sidebar.selectbox("選擇備份檔", list(backup_map.keys()))
+        selected_backup_label = st.sidebar.radio("選擇備份檔", list(backup_map.keys()))
         selected_backup = backup_map[selected_backup_label]
         confirm_restore = st.sidebar.checkbox("我確認要以此備份取代目前資料庫")
         if st.sidebar.button("還原選定備份", disabled=not confirm_restore, type="primary", use_container_width=True):
@@ -362,7 +448,12 @@ for idx, comp in enumerate(companies, start=1):
 
 company_col1, company_col2 = st.columns([1, 2])
 with company_col1:
-    picked_company_label = st.selectbox("歷史公司快速帶入", list(company_map.keys()))
+    picked_company_label = mobile_only_selector(
+        label="歷史公司快速帶入",
+        menu_title="請選擇歷史公司",
+        options=list(company_map.keys()),
+        key_prefix="company_pick",
+    )
     selected_company = company_map.get(picked_company_label, "")
 with company_col2:
     if "company_name" not in st.session_state:
@@ -382,7 +473,12 @@ for idx, cat in enumerate(categories, start=1):
 
 filter_col1, filter_col2 = st.columns([1, 2])
 with filter_col1:
-    picked_cat_label = st.selectbox("依類別篩選", list(cat_map.keys()))
+    picked_cat_label = mobile_only_selector(
+        label="依類別篩選",
+        menu_title="請選擇類別",
+        options=list(cat_map.keys()),
+        key_prefix="cat_pick",
+    )
     selected_category = cat_map.get(picked_cat_label, "全部類別")
 with filter_col2:
     keyword = st.text_input("搜尋品名、編號、類別或供應商", placeholder="例如：士林、和泉、PLC、三雨")
@@ -471,7 +567,12 @@ if st.session_state.cart:
         }
         adj_col1, adj_col2, adj_col3 = st.columns([1.4, 1.5, 1])
         with adj_col1:
-            picked_adj_label = st.selectbox("調整方式", list(adj_mode_map.keys()))
+            picked_adj_label = mobile_only_selector(
+                label="調整方式",
+                menu_title="請選擇調整方式",
+                options=list(adj_mode_map.keys()),
+                key_prefix="adj_pick",
+            )
             adjust_mode = adj_mode_map.get(picked_adj_label, "依百分比調整（%）")
         with adj_col2:
             if adjust_mode == "依百分比調整（%）":
@@ -609,3 +710,5 @@ with st.expander("系統資訊與資料檔位置"):
     st.write(f"客戶名稱資料：`{os.path.abspath(COMPANY_FILE)}`")
     st.write(f"備份資料夾：`{os.path.abspath(BACKUP_DIR)}`")
     st.caption("請定期將 database.csv、companies.csv 與 backups 資料夾複製到其他位置備份。")
+
+```
