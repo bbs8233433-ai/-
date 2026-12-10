@@ -382,27 +382,7 @@ with company_col2:
 st.divider()
 st.subheader("1. 搜尋並加入報價項目")
 
-# 主畫面只保留關鍵字搜尋，不再顯示類別下拉選單。
-keyword = st.text_input(
-    "搜尋品名、編號、類別或供應商",
-    placeholder="例如：士林、和泉、PLC、三雨",
-)
-
-filtered = df_database.copy()
-if keyword.strip():
-    key = keyword.strip().casefold()
-    search_columns = ["物品編號", "品名", "類別", "主要供應商"]
-    mask = pd.Series(False, index=filtered.index)
-    for col in search_columns:
-        mask |= filtered[col].astype(str).str.casefold().str.contains(key, na=False, regex=False)
-    filtered = filtered[mask]
-
-sorted_filtered = filtered.sort_values("品名").drop_duplicates(subset=["品名"]).reset_index(drop=True)
-item_label_map = {
-    f"{idx + 1:02d}. {row['品名']}": row["品名"]
-    for idx, row in sorted_filtered.iterrows()
-}
-
+# 主畫面不顯示搜尋欄；點擊按鈕後直接開啟完整材料清單。
 # 使用真正的 Dialog 彈出視窗選擇材料，手機與電腦皆適用。
 if "modal_selected_names" not in st.session_state:
     st.session_state.modal_selected_names = []
@@ -411,33 +391,15 @@ if "show_material_dialog" not in st.session_state:
 
 
 def open_material_dialog():
-    st.session_state.modal_selected_names = [
-        item_label_map[label]
-        for label in st.session_state.get("selected_items", [])
-        if label in item_label_map
-    ]
+    # 開啟視窗時保留尚未確認的勾選內容。
     st.session_state.show_material_dialog = True
 
 
 @st.dialog("選擇報價材料", width="large")
 def material_picker_dialog():
-    st.caption("勾選需要的材料，可搜尋、篩選及一次全選。")
-    dialog_keyword = st.text_input(
-        "搜尋材料", placeholder="輸入品名、編號、類別或供應商", key="dialog_keyword"
-    )
-
-    choices = df_database.copy()
-    if dialog_keyword.strip():
-        term = dialog_keyword.strip().casefold()
-        search_cols = ["物品編號", "品名", "類別", "主要供應商"]
-        found = pd.Series(False, index=choices.index)
-        for col in search_cols:
-            found |= choices[col].astype(str).str.casefold().str.contains(
-                term, na=False, regex=False
-            )
-        choices = choices[found]
-
-    choices = choices.sort_values("品名").drop_duplicates("品名")
+    st.caption("勾選需要的材料，可一次選取多項。")
+    # 不顯示搜尋欄，直接列出資料庫內全部材料。
+    choices = df_database.sort_values("品名").drop_duplicates("品名")
     names = choices["品名"].astype(str).tolist()
     selected = set(st.session_state.modal_selected_names)
 
